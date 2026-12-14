@@ -1,0 +1,668 @@
+{
+  "name": "02 Review and Status Pages",
+  "nodes": [
+    {
+      "id": "e27c155a-7926-4385-a7f6-ca8867eb2b77",
+      "name": "Review page link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "review",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "771e8a45-ebbc-415f-88d6-2762d17e2532"
+    },
+    {
+      "id": "a96dba8d-e0c0-4845-91df-6931eb7befa2",
+      "name": "Load review",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'review' as page, intake.review_preview($1::text, $2::text) as data, $1 as exec, $2 as token, intake.get_org_branding() as brand, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ String($json.query.exec || \"\"), String($json.query.token || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "48d803db-7d89-4b89-abb2-fb788719df7b",
+      "name": "Render page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        384
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const j = $json;\nconst d = j.data || {};\nconst b = j.brand || {};\nconst esc = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst hex = (v, f) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : f);\nconst primary = hex(b.primary_hex, '#0f172a');\nconst accent = hex(b.accent_hex, '#047857');\nconst org = esc(b.org_name || 'Operations');\nconst tz = j.tz || 'UTC';\nconst when = (iso) => { if (!iso) return 'Not set'; const t = DateTime.fromISO(String(iso)); return t.isValid ? t.setZone(tz).toFormat('d LLL yyyy, HH:mm ZZZZ') : esc(iso); };\nconst ROUTE = { INCIDENT_DESK: 'Incident desk', OPERATIONS_QUEUE: 'Operations queue', HUMAN_REVIEW: 'Human review' };\nconst RULE = { AI_UNAVAILABLE: 'Held because the AI service was unavailable', SENSITIVE_DATA: 'Held because it contains sensitive data', PROMPT_INJECTION: 'Held because the text contains suspicious instructions', LOW_CONFIDENCE: 'Held because the request is unclear', CRITICAL_INCIDENT: 'Critical urgency', DEFAULT_QUEUE: 'Standard request' };\nconst STATUS = { PENDING_REVIEW: 'Waiting for a manager to review', OPEN_INCIDENT: 'Open on the incident desk', QUEUED: 'In the operations queue', APPROVED: 'Approved and assigned', OVERRIDDEN: 'Assigned by a manager', REJECTED: 'Closed with no action', RESOLVED: 'Resolved' };\nconst STEP = { SCREENED: 'Checked for personal data and unsafe text', CLASSIFIED: 'Read and summarised', RULE_APPLIED: 'Routing rule applied', RECORDED: 'Request recorded', NOTIFIED: 'Team notified', APPROVED: 'Approved by a manager', REJECTED: 'Closed by a manager', OVERRIDDEN: 'Re-routed by a manager', TICKET_CREATED: 'Ticket created', RESOLVED: 'Resolved', ESCALATED: 'Escalated because the deadline passed', SLA_ESCALATION: 'Escalated because the deadline passed', RESOLVE_LINK_ISSUED: 'Assigned to the team' };\nconst row = (k, v) => '<div class=\"row\"><dt>' + esc(k) + '</dt><dd>' + v + '</dd></div>';\nconst button = (label) => '<button type=\"submit\">' + esc(label) + '</button>';\nlet code = 200;\n\nfunction shell(title, body) {\n  const logo = b.logo_url ? '<img src=\"' + esc(b.logo_url) + '\" alt=\"' + org + ' logo\" height=\"40\">' : '';\n  return '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex, nofollow\"><title>' + esc(title) + ' | ' + org + '</title><style>' +\n    ':root{--p:' + primary + ';--a:' + accent + ';--t:#0f172a;--m:#475569;--bg:#f8fafc;--line:#cbd5e1}' +\n    '*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.5;color:var(--t);background:var(--bg)}' +\n    'header{background:var(--p);color:#fff;padding:16px}header .in{max-width:760px;margin:0 auto;display:flex;gap:12px;align-items:center}header p{margin:0;font-weight:700}' +\n    'main{max-width:760px;margin:0 auto;padding:24px 16px 48px}h1{font-size:28px;line-height:1.25;margin:0 0 16px}h2{font-size:22px;margin:32px 0 8px}' +\n    'dl{margin:0;border-top:1px solid var(--line)}.row{display:flex;flex-wrap:wrap;gap:4px 16px;padding:10px 0;border-bottom:1px solid var(--line)}dt{font-weight:700;min-width:180px}dd{margin:0;flex:1 1 280px;overflow-wrap:anywhere}' +\n    '.box{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere}.note{color:var(--m)}' +\n    '.alert{border-left:6px solid var(--a);background:#fff;padding:12px 16px;margin:16px 0}.alert.warn{border-color:#b45309}' +\n    'fieldset{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:16px 0}legend{font-weight:700;padding:0 4px}' +\n    '.opt{display:flex;gap:10px;align-items:flex-start;padding:6px 0}.opt input{width:24px;height:24px;margin-top:2px;flex:none}' +\n    'label{display:block;font-weight:700;margin:16px 0 4px}.hint{display:block;font-weight:400;color:var(--m);font-size:16px}' +\n    'input[type=email],input[type=text],select,textarea{width:100%;font:inherit;padding:10px;border:2px solid var(--m);border-radius:6px;background:#fff;color:var(--t)}textarea{min-height:120px}' +\n    'button{margin-top:20px;font:inherit;font-weight:700;background:var(--a);color:#fff;border:0;border-radius:6px;padding:12px 20px;min-height:48px;cursor:pointer}' +\n    'a{color:var(--p);font-weight:700}:focus-visible{outline:3px solid #2563eb;outline-offset:3px}ol{padding-left:24px}li{margin:6px 0}' +\n    '@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}' +\n    '</style></head><body><header><div class=\"in\">' + logo + '<p>' + org + '</p></div></header><main id=\"main\">' + body + '</main></body></html>';\n}\n\nfunction failure(result, detail) {\n  const M = {\n    invalid_link: ['This link does not work', 'The link is incomplete or has been replaced. Open the most recent message about this request and use the link in it.', 404],\n    expired: ['This link has expired', 'Review links stay open for a limited time. Ask the operations team to look at this request directly.', 410],\n    already_decided: ['This request was already decided', 'Someone has already made a decision on this request, so nothing was changed.', 409],\n    invalid_override: ['Please check your decision', detail || 'To send the request somewhere else, choose a different destination and explain why in the notes.', 422],\n    invalid_decision: ['Please choose a decision', 'Go back and pick Approve, Send somewhere else, or Close with no action.', 422],\n    already_resolved: ['Already resolved', 'This request was already marked as resolved. Nothing was changed.', 409],\n    not_resolvable: ['This request cannot be resolved yet', 'It is still waiting for a manager to review it, or it was closed with no action.', 409],\n    not_found: ['Request not found', 'We could not find this request.', 404]\n  };\n  const m = M[result] || ['Something went wrong', 'Please try again in a few minutes.', 500];\n  code = m[2];\n  const back = (result === 'invalid_override' || result === 'invalid_decision') ? '<p>Use your browser\\'s Back button to change your decision. Your answers are still there.</p>' : '';\n  return shell(m[0], '<h1>' + esc(m[0]) + '</h1><div class=\"alert warn\" role=\"alert\"><p>' + esc(m[1]) + '</p></div>' + (d.reference ? '<p>Reference: <strong>' + esc(d.reference) + '</strong></p>' : '') + back);\n}\n\nlet html;\nif (j.page === 'review') {\n  if (!d.ok || d.result !== 'open') {\n    html = failure(d.ok ? d.result : 'invalid_link');\n  } else {\n    const flags = [].concat(d.sensitive_flags || [], d.injection_flags || []).map((f) => esc(typeof f === 'string' ? f : (f.type || f.pattern || JSON.stringify(f)))).join(', ');\n    const att = d.attachment && d.attachment.url ? '<a href=\"' + esc(d.attachment.url) + '\" rel=\"noopener noreferrer\">Open the attachment' + (d.attachment.stored_name ? ' (' + esc(d.attachment.stored_name) + ')' : '') + '</a>' : 'None';\n    html = shell('Review ' + (d.reference || 'request'),\n      '<h1>Review request ' + esc(d.reference) + '</h1>' +\n      (d.is_test ? '<p class=\"alert\">This is a test request.</p>' : '') +\n      '<div class=\"alert\"><p><strong>Why it was held:</strong> ' + esc(RULE[d.rule_applied] || d.rule_applied) + '.</p><p>Please decide by <strong>' + when(d.sla_deadline) + '</strong>. This link works until ' + when(d.token_expires_at) + '.</p></div>' +\n      '<h2>The request</h2><div class=\"box\">' + esc(d.request_text || 'The request text is not available.') + '</div>' +\n      '<h2>Details</h2><dl>' +\n      row('From', esc(d.requester_email || 'Not given')) + row('Branch', esc(d.submitting_branch || 'Unspecified')) + row('Department', esc(d.department || 'Not given')) +\n      row('Received', when(d.created_at)) + row('Urgency', esc(d.urgency || 'Not assessed')) +\n      row('AI confidence', d.confidence_score == null ? 'Not available' : Math.round(d.confidence_score * 100) + '%') +\n      row('Sensitive data', esc(d.sensitive_data_category && d.sensitive_data_category !== 'NONE' ? d.sensitive_data_category : 'None detected')) +\n      row('Flags', flags || 'None') + row('Attachment', att) +\n      row('If approved, goes to', esc(ROUTE[d.post_review_route] || d.post_review_route || 'Operations queue')) +\n      '</dl>' +\n      '<h2>Brief for the reviewer</h2><div class=\"box\">' + esc(d.review_brief || d.concise_brief || 'No brief is available. Please read the request above.') + '</div>' +\n      '<h2>Your decision</h2>' +\n      '<form method=\"post\" action=\"review-decide\">' +\n      '<input type=\"hidden\" name=\"exec\" value=\"' + esc(j.exec) + '\"><input type=\"hidden\" name=\"token\" value=\"' + esc(j.token) + '\">' +\n      '<fieldset><legend>What should happen to this request?</legend>' +\n      '<div class=\"opt\"><input type=\"radio\" id=\"d-approve\" name=\"decision\" value=\"APPROVED\" required><label for=\"d-approve\" style=\"margin:0\">Approve: send it to the ' + esc((ROUTE[d.post_review_route] || 'operations queue').toLowerCase()) + '</label></div>' +\n      '<div class=\"opt\"><input type=\"radio\" id=\"d-override\" name=\"decision\" value=\"OVERRIDDEN\"><label for=\"d-override\" style=\"margin:0\">Send it somewhere else</label></div>' +\n      '<div class=\"opt\"><input type=\"radio\" id=\"d-reject\" name=\"decision\" value=\"REJECTED\"><label for=\"d-reject\" style=\"margin:0\">Close it with no action</label></div>' +\n      '</fieldset>' +\n      '<label for=\"final_route\">Where should it go instead? <span class=\"hint\">Only needed if you chose \"Send it somewhere else\".</span></label>' +\n      '<select id=\"final_route\" name=\"final_route\"><option value=\"\">Choose a destination</option><option value=\"INCIDENT_DESK\">Incident desk</option><option value=\"OPERATIONS_QUEUE\">Operations queue</option></select>' +\n      '<label for=\"reviewer\">Your work email</label><input type=\"email\" id=\"reviewer\" name=\"reviewer\" required autocomplete=\"email\">' +\n      '<label for=\"notes\">Notes <span class=\"hint\">Required if you send it somewhere else. Recorded on the audit trail.</span></label><textarea id=\"notes\" name=\"notes\" maxlength=\"1000\"></textarea>' +\n      button('Submit decision') + '</form>');\n  }\n} else if (j.page === 'decide') {\n  if (!d.ok) {\n    html = failure(d.result, d.detail);\n  } else {\n    const r = d.record || {};\n    const msg = r.human_final_decision === 'REJECTED' ? 'The request is closed with no action. The requester can see this on their status page.'\n      : 'The request is now with the ' + esc((ROUTE[r.human_final_route] || 'team').toLowerCase()) + '. The team has been notified.';\n    html = shell('Decision recorded', '<h1>Decision recorded</h1><div class=\"alert\" role=\"status\"><p>' + msg + '</p></div><p>Reference: <strong>' + esc(r.reference) + '</strong></p><p class=\"note\">You can close this page.</p>');\n  }\n} else if (j.page === 'record') {\n  if (!d.ok) {\n    html = failure('invalid_link');\n  } else {\n    const steps = (d.decision_history || []).filter((e) => STEP[e.step]).map((e) => '<li><strong>' + esc(STEP[e.step]) + '</strong> <span class=\"note\">' + when(e.at) + '</span></li>').join('');\n    html = shell('Request ' + (d.reference || ''),\n      '<h1>Request ' + esc(d.reference) + '</h1>' +\n      '<div class=\"alert\" role=\"status\"><p><strong>Status:</strong> ' + esc(STATUS[d.status] || d.status) + '</p></div>' +\n      '<dl>' + row('Received', when(d.created_at)) + row('Branch', esc(d.submitting_branch || 'Unspecified')) + row('Department', esc(d.department || 'Not given')) +\n      row('Summary', esc(d.concise_brief || 'Not available')) +\n      row('Handled by', esc(ROUTE[d.human_final_route || d.route_destination] || 'Operations team')) +\n      row('Target time', d.status === 'PENDING_REVIEW' ? 'Review by ' + when(d.sla_deadline) : when(d.sla_deadline)) +\n      row('Resolved', d.resolved_at ? when(d.resolved_at) : 'Not yet') + '</dl>' +\n      '<h2>What has happened so far</h2><ol>' + (steps || '<li>Request recorded</li>') + '</ol>' +\n      '<p class=\"note\">Keep your reference number if you need to follow up.</p>');\n  }\n} else if (j.page === 'resolve') {\n  if (!d.ok || d.result !== 'open') {\n    html = failure(d.ok ? d.result : 'invalid_link');\n  } else {\n    html = shell('Mark ' + (d.reference || 'request') + ' as resolved',\n      '<h1>Mark ' + esc(d.reference) + ' as resolved?</h1>' +\n      '<dl>' + row('Summary', esc(d.concise_brief || 'Not available')) + row('Handled by', esc(ROUTE[d.destination] || d.destination)) + row('Target time', when(d.sla_deadline)) + '</dl>' +\n      '<form method=\"post\" action=\"resolve-confirm\">' +\n      '<input type=\"hidden\" name=\"exec\" value=\"' + esc(j.exec) + '\"><input type=\"hidden\" name=\"token\" value=\"' + esc(j.token) + '\">' +\n      '<label for=\"actor\">Your work email</label><input type=\"email\" id=\"actor\" name=\"actor\" required autocomplete=\"email\">' +\n      '<label for=\"notes\">What was done? <span class=\"hint\">Optional. Recorded on the audit trail.</span></label><textarea id=\"notes\" name=\"notes\" maxlength=\"1000\"></textarea>' +\n      button('Mark as resolved') + '</form>');\n  }\n} else if (j.page === 'resolved') {\n  html = d.ok ? shell('Resolved', '<h1>Marked as resolved</h1><div class=\"alert\" role=\"status\"><p>Thank you. The request is closed and the time to resolve has been recorded.</p></div><p>Reference: <strong>' + esc((d.record || {}).reference) + '</strong></p>') : failure(d.result);\n} else {\n  html = failure('not_found');\n}\n\nreturn { json: { page: j.page, ok: !!d.ok, result: d.result || null, exec: j.exec || null, token: j.token || null, base: j.base, tz: tz, record: d.record || null, html: html, code: code } };"
+      },
+      "notes": "Why Code: builds escaped, accessible (WCAG 2.2 AA) HTML for five page states with branding; templating with escaping has no native node."
+    },
+    {
+      "id": "0c49f6d9-30be-4292-8fe2-7ac7bf739c40",
+      "name": "Review decision submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "review-decide",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "abf79ccf-8961-43d9-bc16-08f2262187c0"
+    },
+    {
+      "id": "2443ec29-bebc-4dbd-8d23-e5188a4048af",
+      "name": "Record the decision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'decide' as page, intake.review_decide($1::text, $2::text, $3::text, nullif(trim($4::text), ''), nullif(trim($5::text), ''), nullif($6::text, '')) as data, $1 as exec, $2 as token, intake.get_org_branding() as brand, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ String($json.body.exec || \"\"), String($json.body.token || \"\"), String($json.body.decision || \"\"), String($json.body.reviewer || \"\").slice(0, 254), String($json.body.notes || \"\").slice(0, 1000), String($json.body.final_route || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "89914197-89b4-4da6-8764-80b7306ee14b",
+      "name": "Record page link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        384
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "record",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "4885818f-9573-440c-81d6-0063778ed9fa"
+    },
+    {
+      "id": "b1f3e3e1-3a69-40c1-980b-fe7d4285f8e1",
+      "name": "Load record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        384
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'record' as page, intake.record_view($1::text, $2::text) as data, $1 as exec, intake.get_org_branding() as brand, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ String($json.query.exec || \"\"), String($json.query.token || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "3c5d1e49-4955-43cc-b3e3-95773c94db85",
+      "name": "Resolve page link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        576
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "resolve",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "9986e629-3247-4832-93f9-af7925acc75f"
+    },
+    {
+      "id": "6a69448c-55ef-40ff-8175-7e583a2eb472",
+      "name": "Load resolve",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        576
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'resolve' as page, intake.resolve_preview($1::text, $2::text) as data, $1 as exec, $2 as token, intake.get_org_branding() as brand, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ String($json.query.exec || \"\"), String($json.query.token || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "b4b8f6c6-a0d0-4e70-9bf8-dbf816a3d81e",
+      "name": "Resolve confirmed",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        768
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "resolve-confirm",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "6021e876-5fe7-47df-9498-b59c46144b48"
+    },
+    {
+      "id": "c1b0f3a2-be98-4231-bce4-88098cce08a3",
+      "name": "Mark resolved",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        768
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'resolved' as page, intake.resolve_with_token($1::text, $2::text, nullif(trim($3::text), ''), nullif(trim($4::text), '')) as data, $1 as exec, intake.get_org_branding() as brand, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ String($json.body.exec || \"\"), String($json.body.token || \"\"), String($json.body.actor || \"\").slice(0, 254), String($json.body.notes || \"\").slice(0, 1000) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "91e7b81c-1150-4226-8b70-4ea3c1baf8af",
+      "name": "Send page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.code }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              },
+              {
+                "name": "Referrer-Policy",
+                "value": "no-referrer"
+              },
+              {
+                "name": "X-Robots-Tag",
+                "value": "noindex, nofollow"
+              },
+              {
+                "name": "X-Content-Type-Options",
+                "value": "nosniff"
+              },
+              {
+                "name": "Content-Security-Policy",
+                "value": "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "b1b2ea19-59f9-4710-859a-ab2ef97c487b",
+      "name": "A decision was just made?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        384
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.page }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "decide"
+            },
+            {
+              "leftValue": "={{ $json.result }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "decided"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "bd0a723a-e686-4130-b0d7-fe6caab070ff",
+      "name": "Issue resolve link",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        384
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.issue_resolve_link($1::text, $2::text) as link",
+        "options": {
+          "queryReplacement": "={{ [ String($json.exec), String($json.token) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "730f87d9-aaf3-48f2-bcc0-64158a51ad8e",
+      "name": "Build decision card",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1344,
+        384
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify((() => { const p = $(\"Render page\").first().json; const r = p.record || {}; const link = $json.link || {}; const ROUTE = { INCIDENT_DESK: \"Incident desk\", OPERATIONS_QUEUE: \"Operations queue\" }; const D = { APPROVED: \"Approved\", OVERRIDDEN: \"Re-routed\", REJECTED: \"Closed with no action\" }; const resolveUrl = link.ok ? p.base + \"/resolve?exec=\" + encodeURIComponent(r.origin_execution_id) + \"&token=\" + link.resolve_token : null; return { event_type: \"REVIEW_DECIDED\", origin_execution_id: r.origin_execution_id, reference: r.reference, is_test: r.is_test === true, title: \"Review decision: \" + (D[r.human_final_decision] || r.human_final_decision), summary: r.concise_brief || \"A held request has been reviewed.\", urgency: r.urgency || \"MEDIUM\", fields: [ { label: \"Decision\", value: D[r.human_final_decision] || r.human_final_decision }, { label: \"Now with\", value: ROUTE[r.human_final_route] || \"No one (closed)\" }, { label: \"Reviewer\", value: r.reviewer_id || \"Not given\" }, { label: \"Branch\", value: r.submitting_branch || \"Unspecified\" } ], actions: resolveUrl ? [ { label: \"Mark as resolved\", url: resolveUrl } ] : [], decision: r.human_final_decision, concise_brief: r.concise_brief, intent: r.intent, route_destination: r.human_final_route, view_url: null, resolve_url: resolveUrl }; })()) }}"
+      }
+    },
+    {
+      "id": "718681f8-5050-4e93-a422-fd3ab7f34314",
+      "name": "Notify the team (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1568,
+        384
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bde62b0d-930f-462c-8872-f7b975f8c37d",
+      "name": "Approved or re-routed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        384
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Build decision card\").first().json.decision }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "REJECTED"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "922853ce-4263-4dbd-9f9b-268be7aa3db6",
+      "name": "Ticket payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2016,
+        384
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify($(\"Build decision card\").first().json) }}"
+      }
+    },
+    {
+      "id": "bfe9ac85-8051-42bf-905b-e21ce52983fd",
+      "name": "Create ticket (06)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2240,
+        384
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "10FEncFJPIQrRxiM"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "76e3dec8-faea-46da-a9a9-7ce63f71081b",
+      "name": "Sticky Note 7c385fe7",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1056,
+        768
+      ],
+      "parameters": {
+        "content": "## 02 Review, record and resolve pages\nFive public links, all gated by single-purpose tokens checked inside the database (only hashes are stored).\n- GET /review shows the held request and a decision form; POST /review-decide records it once (idempotent).\n- GET /record is the requester status page (no reviewer names or notes).\n- GET /resolve shows a confirm form; POST /resolve-confirm resolves. GET never changes anything, so email link scanners cannot resolve requests.\nAfter a decision: notify (05) and, unless closed, create a ticket (06) with a fresh resolve link.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Review page link": {
+      "main": [
+        [
+          {
+            "node": "Load review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load review": {
+      "main": [
+        [
+          {
+            "node": "Render page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render page": {
+      "main": [
+        [
+          {
+            "node": "Send page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review decision submitted": {
+      "main": [
+        [
+          {
+            "node": "Record the decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record the decision": {
+      "main": [
+        [
+          {
+            "node": "Render page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record page link": {
+      "main": [
+        [
+          {
+            "node": "Load record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load record": {
+      "main": [
+        [
+          {
+            "node": "Render page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve page link": {
+      "main": [
+        [
+          {
+            "node": "Load resolve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load resolve": {
+      "main": [
+        [
+          {
+            "node": "Render page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolve confirmed": {
+      "main": [
+        [
+          {
+            "node": "Mark resolved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark resolved": {
+      "main": [
+        [
+          {
+            "node": "Render page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send page": {
+      "main": [
+        [
+          {
+            "node": "A decision was just made?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "A decision was just made?": {
+      "main": [
+        [
+          {
+            "node": "Issue resolve link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Issue resolve link": {
+      "main": [
+        [
+          {
+            "node": "Build decision card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build decision card": {
+      "main": [
+        [
+          {
+            "node": "Notify the team (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify the team (05)": {
+      "main": [
+        [
+          {
+            "node": "Approved or re-routed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved or re-routed?": {
+      "main": [
+        [
+          {
+            "node": "Ticket payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ticket payload": {
+      "main": [
+        [
+          {
+            "node": "Create ticket (06)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "37220510-e54f-4057-afd2-eff495f3379a",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "hgMHQmUP6clZJ1Dj",
+  "description": "Public token-gated pages: review a held request (approve, re-route, close), requester status page, and mark-as-resolved confirm page. Notifies via 05 and tickets via 06 after a decision.",
+  "tags": []
+}

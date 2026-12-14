@@ -1,0 +1,482 @@
+{
+  "name": "05 Notification Dispatcher",
+  "nodes": [
+    {
+      "id": "0cace7a7-ca91-4df6-b523-5eba38f8704d",
+      "name": "Dispatch request",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        192
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "5852f8e8-468e-4316-bea3-4f5ed82003e0",
+      "name": "Is test request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.is_test === true || $json.is_test === \"true\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "58a62f1b-af68-4788-a6e6-3be577a68a6e",
+      "name": "Log suppressed (test)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        608,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.append_event($1, $2::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [ $json.origin_execution_id || \"\", JSON.stringify({ step: \"NOTIFICATION_SUPPRESSED_TEST\", event_type: $json.event_type }) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "afbb1d43-df84-4f87-ba67-7fb1b1cb55d7",
+      "name": "Load routes and branding",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        496,
+        416
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select r as route, intake.get_org_branding() as brand from jsonb_array_elements(intake.get_routes($1)) as r",
+        "options": {
+          "queryReplacement": "={{ [ $json.event_type ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ea84483a-1f3d-49e0-8f56-f2ec45e345aa",
+      "name": "Render accessible card",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        416
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const req = $('Dispatch request').first().json;\nconst route = $json.route || {};\nconst b = $json.brand || {};\nconst esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;');\nconst org = b.org_name || 'Operations';\nconst primary = /^#[0-9a-fA-F]{6}$/.test(b.primary_hex || '') ? b.primary_hex : '#0f172a';\nconst accent = /^#[0-9a-fA-F]{6}$/.test(b.accent_hex || '') ? b.accent_hex : '#047857';\nconst urg = String(req.urgency || '').toUpperCase();\nconst urgLabel = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }[urg] || '';\nconst urgIcon = { CRITICAL: '\\u26D4', HIGH: '\\u26A0\\uFE0F', MEDIUM: '\\u2139\\uFE0F', LOW: '\\u2714\\uFE0F' }[urg] || '';\nconst fields = Array.isArray(req.fields) ? req.fields.filter(f => f && f.label) : [];\nconst actions = Array.isArray(req.actions) ? req.actions.filter(a => a && a.label && /^https:\\/\\//.test(a.url || '')) : [];\nconst title = String(req.title || 'Notification').slice(0, 200);\nconst subject = '[' + org + '] ' + (req.reference ? req.reference + ' \\u2013 ' : '') + title;\nconst rows = fields.map(f => '<tr><th scope=\"row\" style=\"text-align:left;padding:6px 12px 6px 0;color:#334155;font-weight:600;vertical-align:top\">' + esc(f.label) + '</th><td style=\"padding:6px 0;color:#0f172a\">' + esc(f.value) + '</td></tr>').join('');\nconst buttons = actions.map(a => '<a href=\"' + esc(a.url) + '\" style=\"display:inline-block;margin:4px 8px 4px 0;padding:12px 18px;background:' + accent + ';color:#ffffff;text-decoration:underline;border-radius:6px;font-weight:600;font-size:16px\">' + esc(a.label) + '</a>').join('');\nconst logo = b.logo_url ? '<img src=\"' + esc(b.logo_url) + '\" alt=\"' + esc(org) + ' logo\" height=\"32\" style=\"vertical-align:middle;margin-right:8px\">' : '';\nconst html = '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>' + esc(subject) + '</title></head>' +\n  '<body style=\"margin:0;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5\">' +\n  '<div role=\"article\" aria-label=\"' + esc(title) + '\" style=\"max-width:640px;margin:0 auto;background:#ffffff\">' +\n  '<header style=\"background:' + primary + ';color:#ffffff;padding:16px 20px\">' + logo + '<span style=\"font-size:18px;font-weight:700\">' + esc(org) + '</span></header>' +\n  '<main style=\"padding:20px\">' +\n  (urgLabel ? '<p style=\"margin:0 0 8px;font-weight:700;color:#0f172a\">' + urgIcon + ' Urgency: ' + urgLabel + '</p>' : '') +\n  '<h1 style=\"font-size:22px;margin:0 0 8px;color:#0f172a\">' + esc(title) + '</h1>' +\n  (req.reference ? '<p style=\"margin:0 0 12px;color:#334155\">Reference: <strong>' + esc(req.reference) + '</strong></p>' : '') +\n  (req.summary ? '<p style=\"margin:0 0 16px;color:#0f172a\">' + esc(req.summary) + '</p>' : '') +\n  (rows ? '<table role=\"presentation\" style=\"border-collapse:collapse;margin:0 0 16px\">' + rows + '</table>' : '') +\n  (buttons ? '<div>' + buttons + '</div>' : '') +\n  '</main><footer style=\"padding:12px 20px;color:#475569;font-size:14px;border-top:1px solid #e2e8f0\">Sent by the ' + esc(org) + ' operations intake system.</footer></div></body></html>';\nconst slack = (urgIcon ? urgIcon + ' ' : '') + '*' + title.replace(/[*_~`]/g, '') + '*' + (req.reference ? '  (' + req.reference + ')' : '') + '\\n' +\n  (urgLabel ? 'Urgency: ' + urgLabel + '\\n' : '') + (req.summary ? req.summary + '\\n' : '') +\n  fields.map(f => '\\u2022 ' + f.label + ': ' + f.value).join('\\n') + (fields.length ? '\\n' : '') +\n  actions.map(a => '<' + a.url + '|' + a.label + '>').join('   ');\nconst plain = title + (req.reference ? ' (' + req.reference + ')' : '') + '\\n' + (req.summary || '') + '\\n' + fields.map(f => f.label + ': ' + f.value).join('\\n') + '\\n' + actions.map(a => a.label + ': ' + a.url).join('\\n');\nreturn { json: { channel: route.channel, target: route.target, route_id: route.route_id, event_type: req.event_type, origin_execution_id: req.origin_execution_id || '', reference: req.reference || '', org_name: org, subject: subject, html: html, slack_text: slack, slack_channel: String(route.target || '').replace(/^#/, ''), webhook_body: { title: title, text: plain, reference: req.reference || null, urgency: urgLabel || null, event_type: req.event_type, actions: actions } } };"
+      },
+      "notes": "Why Code: one renderer builds escaped, WCAG-friendly HTML email, Slack mrkdwn and a generic JSON card from the same content; doing this with Set expressions would need several long, fragile nodes per channel."
+    },
+    {
+      "id": "ee04a30a-53f9-4934-8ef4-bb5d18ab985f",
+      "name": "Route by channel",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        976,
+        256
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "email",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "gmail"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "slack",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.channel }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "slack"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "webhook",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ [\"teams\", \"google_chat\", \"webhook\"].includes($json.channel) }}",
+                    "operator": {
+                      "type": "boolean",
+                      "operation": "true",
+                      "singleValue": true
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unsupported channel"
+        }
+      }
+    },
+    {
+      "id": "c75fcf35-3f4a-4a7d-9e70-d35a58bee854",
+      "name": "Send email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.target }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "={{ $json.org_name }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "v2SHZnXyiYzBAgDp",
+          "name": "Gmail - Ops Intake"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "webhookId": "54ab6c68-2561-4a3f-b5a1-da628d9ee0db"
+    },
+    {
+      "id": "82644165-d1ee-4ceb-8ce2-6cb67e91739b",
+      "name": "Log delivery",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1424,
+        288
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.append_event($1, $2::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [ $(\"Render accessible card\").item.json.origin_execution_id, JSON.stringify({ step: $json.error ? \"NOTIFICATION_FAILED\" : \"NOTIFIED\", event_type: $(\"Render accessible card\").item.json.event_type, channel: $(\"Render accessible card\").item.json.channel }) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a058e71d-8ecc-4f90-9803-0844bb8119da",
+      "name": "Post to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        1200,
+        192
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $json.slack_channel }}"
+        },
+        "messageType": "text",
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "mrkdwn": true
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "id": "yLGstBrlusyuATvu",
+          "name": "Slack - Ops Intake"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput",
+      "webhookId": "709db8f1-81ab-4ae9-aa17-6cb77c6031c8"
+    },
+    {
+      "id": "58c1b650-6c27-48d8-9d90-20f98f58d9ff",
+      "name": "Post to chat webhook",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        384
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.target }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.webhook_body) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "notes": "Why HTTP: Microsoft Teams Workflows, Google Chat and generic webhooks are incoming-webhook URLs stored per route; there is no single native node for them.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "bc79e4c6-8a6a-4b8b-b5d2-a525827685a2",
+      "name": "Log unsupported channel",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1200,
+        576
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.append_event($1, $2::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [ $json.origin_execution_id, JSON.stringify({ step: \"NOTIFICATION_FAILED\", event_type: $json.event_type, channel: $json.channel, reason: \"channel_not_configured\" }) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "1eff2b58-279d-4519-b564-83b55097b2b1",
+      "name": "Sticky Note 866918e6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        640,
+        576
+      ],
+      "parameters": {
+        "content": "## 05 Notification Dispatcher\nCalled by other workflows with one card: event_type, title, summary, urgency, fields[], actions[].\nRoutes come from intake.notification_routes, so clients add Slack, Teams, Google Chat or email recipients without editing this workflow.\nTest requests are never sent; they are logged as suppressed.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Dispatch request": {
+      "main": [
+        [
+          {
+            "node": "Is test request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is test request?": {
+      "main": [
+        [
+          {
+            "node": "Log suppressed (test)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Load routes and branding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load routes and branding": {
+      "main": [
+        [
+          {
+            "node": "Render accessible card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render accessible card": {
+      "main": [
+        [
+          {
+            "node": "Route by channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by channel": {
+      "main": [
+        [
+          {
+            "node": "Send email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post to chat webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log unsupported channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send email": {
+      "main": [
+        [
+          {
+            "node": "Log delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to Slack": {
+      "main": [
+        [
+          {
+            "node": "Log delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Post to chat webhook": {
+      "main": [
+        [
+          {
+            "node": "Log delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "8f0eff92-a371-41b2-81a8-604abeb80811",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "4biuTICFxf322KWJ",
+  "description": "Shared sub-workflow: renders one branded, accessible card and delivers it to every route configured for the event (email, Slack, Teams, Google Chat, webhook). Test requests are suppressed and logged.",
+  "tags": []
+}

@@ -1,0 +1,369 @@
+{
+  "name": "00 Organisation Settings Form",
+  "nodes": [
+    {
+      "id": "60d1bf77-8bcc-48dd-bc67-f970e470deb3",
+      "name": "Settings form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "authentication": "basicAuth",
+        "formTitle": "Organisation settings",
+        "formDescription": "Change how the intake system looks and behaves. Every change is checked, versioned and can be rolled back. Step 1 of 2.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "What do you want to change?",
+              "fieldName": "section",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Branding, contacts and branches"
+                  },
+                  {
+                    "option": "Routing rules and response times"
+                  },
+                  {
+                    "option": "Abuse limits and voice"
+                  },
+                  {
+                    "option": "Privacy, telemetry and remote updates"
+                  },
+                  {
+                    "option": "Erase a person's data"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Your name or work email (recorded on the change history)",
+              "fieldName": "actor",
+              "fieldType": "text",
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Continue",
+          "path": "org-settings",
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "bfa96e24-c177-4c97-ad04-bebbb2d64755",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "QTk4ZZodUU0i7Db6",
+          "name": "Ops Intake - Admin Form"
+        }
+      }
+    },
+    {
+      "id": "f6dd1af9-3a0f-4b00-a380-713f9b144a9d",
+      "name": "Load current settings",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.get_org_settings() as s"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "006653f2-272c-4dcc-9f49-4ad83206765a",
+      "name": "Choose fields for page 2",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const p1 = $('Settings form').first().json;\nconst s = $json.s || $input.first().json.s || {};\nconst sec = String(p1.section || p1['What do you want to change?'] || '');\nconst t = (name, label, value, type, help) => ({ fieldLabel: label + (help ? ' (' + help + ')' : ''), fieldName: name, fieldType: type || 'text', defaultValue: value == null ? '' : String(value), requiredField: false });\nconst yn = (name, label, value) => ({ fieldLabel: label, fieldName: name, fieldType: 'dropdown', requiredField: true, defaultValue: value ? 'Yes' : 'No', fieldOptions: { values: [{ option: 'Yes' }, { option: 'No' }] } });\nlet key, list;\nif (sec.startsWith('Branding')) {\n  key = 'settings';\n  list = [t('org_name', 'Organisation name', s.org_name), t('logo_url', 'Logo web address', s.logo_url, 'text', 'https link to a PNG or SVG; leave empty for none'), t('primary_hex', 'Header colour', s.primary_hex, 'text', 'hex code such as #0f172a'), t('accent_hex', 'Button colour', s.accent_hex, 'text', 'hex code; must be readable on white'), t('coo_email', 'COO email for the monthly report', s.coo_email, 'email'), t('escalation_lead_email', 'Escalation lead email', s.escalation_lead_email, 'email'), t('report_timezone', 'Time zone', s.report_timezone, 'text', 'for example Africa/Nairobi'), t('currency_code', 'Currency', s.currency_code, 'text', 'three letters, for example KES'), t('fx_usd_to_local', 'US dollar exchange rate', s.fx_usd_to_local, 'number', '1 USD in your currency'), t('active_branches', 'Branches or sites', (s.active_branches || []).join('\\n'), 'textarea', 'one per line')];\n} else if (sec.startsWith('Routing')) {\n  key = 'settings';\n  list = [t('confidence_threshold', 'AI confidence needed to skip review', s.confidence_threshold, 'number', '0.50 to 0.99'), t('incident_sla_mins', 'Incident response time, minutes', s.incident_sla_mins, 'number'), t('ops_sla_mins', 'Operations queue response time, minutes', s.ops_sla_mins, 'number'), t('review_sla_mins', 'Review response time, minutes', s.review_sla_mins, 'number'), t('critical_review_sla_mins', 'Critical review response time, minutes', s.critical_review_sla_mins, 'number'), t('mins_saved_per_ticket', 'Minutes saved per automatically routed request', s.mins_saved_per_ticket, 'number'), t('hourly_admin_cost', 'Hourly admin cost', s.hourly_admin_cost, 'number', 'in your currency')];\n} else if (sec.startsWith('Abuse')) {\n  key = 'ops';\n  list = [t('throttle_sender_per_hour', 'Requests allowed per person per hour', s.throttle_sender_per_hour, 'number'), t('throttle_sender_per_day', 'Requests allowed per person per day', s.throttle_sender_per_day, 'number'), t('throttle_global_per_hour', 'Requests allowed in total per hour', s.throttle_global_per_hour, 'number'), yn('voice_enabled', 'Accept voice notes', s.voice_enabled)];\n} else if (sec.startsWith('Privacy')) {\n  key = 'privacy';\n  list = [yn('redact_before_llm', 'Hide personal details from the AI', s.redact_before_llm), yn('telemetry_enabled', 'Send anonymous health figures to your provider', s.telemetry_enabled), { fieldLabel: 'Remote configuration updates from your provider', fieldName: 'remote_patching_mode', fieldType: 'dropdown', requiredField: true, defaultValue: s.remote_patching_mode, fieldOptions: { values: [{ option: 'client_approval' }, { option: 'auto_safe' }, { option: 'off' }] } }, yn('marketing_consent', 'Allow anonymous case studies', s.marketing_consent)];\n} else {\n  key = 'erase';\n  list = [{ fieldLabel: 'Email or phone number of the person', fieldName: 'contact', fieldType: 'text', requiredField: true }, { fieldLabel: 'Type ERASE to confirm. This cannot be undone.', fieldName: 'confirm', fieldType: 'text', requiredField: true }];\n}\nreturn [{ json: { key, fields: list, current: s } }];"
+      },
+      "notes": "Why Code: builds the page-2 field list for the chosen section, prefilled with current values; a single native node cannot switch between five field sets."
+    },
+    {
+      "id": "f71cb31f-53e3-4cc0-99a6-f47e68ca39ee",
+      "name": "Settings page",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "operation": "page",
+        "defineForm": "json",
+        "jsonOutput": "={{ JSON.stringify($json.fields) }}",
+        "options": {
+          "formTitle": "Organisation settings",
+          "formDescription": "Step 2 of 2. Change only what you need; untouched fields stay as they are.",
+          "buttonLabel": "Save changes"
+        }
+      },
+      "webhookId": "0dcb3dea-3b2a-4314-9a79-223ffdffd9dd"
+    },
+    {
+      "id": "016cdfed-1bcc-42d4-8afb-24d31b9f0764",
+      "name": "Keep only changed fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const meta = $('Choose fields for page 2').first().json;\nconst cur = meta.current || {};\nconst sub = $input.first().json;\nconst actor = String($('Settings form').first().json.actor || $('Settings form').first().json['Your name or work email (recorded on the change history)'] || '').slice(0, 254);\nconst val = (f) => sub[f.fieldName] !== undefined ? sub[f.fieldName] : sub[f.fieldLabel];\nconst out = {};\nfor (const f of meta.fields) {\n  let v = val(f);\n  if (v === undefined || v === null) continue;\n  if (meta.key === 'erase') { out[f.fieldName] = String(v).trim(); continue; }\n  if (f.fieldName === 'active_branches') { v = String(v).split(/\\r?\\n/).map((x) => x.trim()).filter(Boolean); if (JSON.stringify(v) !== JSON.stringify(cur.active_branches || [])) out[f.fieldName] = v; continue; }\n  if (f.fieldOptions && f.fieldOptions.values && f.fieldOptions.values[0].option === 'Yes') { v = v === 'Yes'; if (v !== cur[f.fieldName]) out[f.fieldName] = v; continue; }\n  if (f.fieldType === 'number') { if (String(v).trim() === '') continue; v = Number(v); if (Number(cur[f.fieldName]) !== v) out[f.fieldName] = v; continue; }\n  v = String(v).trim();\n  if (v !== String(cur[f.fieldName] == null ? '' : cur[f.fieldName])) out[f.fieldName] = v;\n}\nreturn [{ json: { key: meta.key, patch: out, actor, changed: Object.keys(out) } }];"
+      },
+      "notes": "Why Code: compares each submitted value with the current one and converts types (numbers, yes/no, one-branch-per-line lists) so only real changes reach the database validator."
+    },
+    {
+      "id": "953636b1-c4c0-401b-9e35-007d32b57d71",
+      "name": "Validate and apply",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select case $1::text when 'settings' then intake.org_settings_apply($2::jsonb, $3::text) when 'ops' then intake.org_ops_apply($2::jsonb, $3::text) when 'privacy' then intake.org_privacy_apply($2::jsonb, $3::text) when 'erase' then intake.erase_subject($2::jsonb->>'contact', $3::text, $2::jsonb->>'confirm') end as r, $1::text as key",
+        "options": {
+          "queryReplacement": "={{ [ $json.key, JSON.stringify($json.patch), $json.actor ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "b27e0c63-73e9-413c-b854-e9920a1a6601",
+      "name": "Result page",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.3,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ (() => { const r = $json.r || {}; const esc = (s) => String(s == null ? \"\" : s).replace(/[&<>\"]/g, (c) => ({ \"&\": \"&amp;\", \"<\": \"&lt;\", \">\": \"&gt;\", \"\\\"\": \"&quot;\" })[c]); const wrap = (h, b) => \"<main lang=\\\"en\\\" style=\\\"font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.5;max-width:600px;margin:0 auto;color:#0f172a\\\"><h1 style=\\\"font-size:26px\\\">\" + h + \"</h1>\" + b + \"</main>\"; if (!r.ok) return wrap(\"Nothing was saved\", \"<p>Please fix the following and submit the form again:</p><ul>\" + Object.entries(r.errors || {}).map(([k, v]) => \"<li><strong>\" + esc(k.replace(/_/g, \" \")) + \"</strong>: \" + esc(v) + \"</li>\").join(\"\") + \"</ul>\"); if ($json.key === \"erase\") return wrap(\"Personal data erased\", \"<p>\" + esc(r.erased_count != null ? r.erased_count : (r.references || []).length) + \" request record(s) had their personal details replaced with [ERASED]. The audit trail of decisions is kept.</p>\" + ((r.attachments_to_delete || []).length ? \"<p>Please also delete these stored files:</p><ul>\" + r.attachments_to_delete.map((a) => \"<li>\" + esc(a.stored_name || a.url || \"file\") + \"</li>\").join(\"\") + \"</ul>\" : \"\")); if (r.result === \"unchanged\") return wrap(\"No changes\", \"<p>Everything you submitted matches the current settings.</p>\"); return wrap(\"Settings saved\", \"<p>Saved as version \" + esc(r.version) + \". You can roll back to an earlier version at any time.</p><ul>\" + Object.entries(r.changes || {}).map(([k, v]) => \"<li><strong>\" + esc(k.replace(/_/g, \" \")) + \"</strong>: \" + esc(JSON.stringify(v.from)) + \" to \" + esc(JSON.stringify(v.to)) + \"</li>\").join(\"\") + \"</ul>\"); })() }}"
+      },
+      "webhookId": "56dd5656-f9a2-4e51-aae2-01468f1f4dbe"
+    },
+    {
+      "id": "df3bae46-fab2-4ac2-b22c-a2cfbb9f2f6d",
+      "name": "Something changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Validate and apply\").first().json.r.ok === true && $(\"Validate and apply\").first().json.r.result !== \"unchanged\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "f7765873-6e83-430f-bd78-bc9937dd023c",
+      "name": "Change notice",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify((() => { const a = $(\"Validate and apply\").first().json; const p = $(\"Keep only changed fields\").first().json; return { event_type: \"CONFIG_CHANGED\", is_test: false, origin_execution_id: \"\", reference: \"\", title: a.key === \"erase\" ? \"Personal data was erased\" : \"Organisation settings changed\", summary: a.key === \"erase\" ? \"A data-subject erasure request was carried out. The audit skeleton is kept.\" : \"Settings were changed through the admin form and saved as a new version.\", urgency: \"LOW\", fields: [ { label: \"Changed by\", value: p.actor }, { label: \"What\", value: a.key === \"erase\" ? \"Erasure\" : p.changed.join(\", \").replace(/_/g, \" \") } ], actions: [] }; })()) }}"
+      }
+    },
+    {
+      "id": "9ecca453-c758-4e5d-b619-072aaf641963",
+      "name": "Announce the change (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1792,
+        192
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "494fffb2-55e3-4745-8be4-76633533f5b8",
+      "name": "Sticky Note 347005cc",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        832,
+        192
+      ],
+      "parameters": {
+        "content": "## 00 Organisation settings form\nBasic Auth form at /form/org-settings. Page 1 picks the area; page 2 shows only those fields, prefilled.\nOnly changed fields are sent. The database validators (org_settings_apply with the WCAG contrast check, org_ops_apply, org_privacy_apply, erase_subject) enforce bounds, version every change and keep a rollback history. Errors come back in plain language.\nSuccessful changes are announced as CONFIG_CHANGED through 05.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Settings form": {
+      "main": [
+        [
+          {
+            "node": "Load current settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load current settings": {
+      "main": [
+        [
+          {
+            "node": "Choose fields for page 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Choose fields for page 2": {
+      "main": [
+        [
+          {
+            "node": "Settings page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Settings page": {
+      "main": [
+        [
+          {
+            "node": "Keep only changed fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep only changed fields": {
+      "main": [
+        [
+          {
+            "node": "Validate and apply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Something changed?": {
+      "main": [
+        [
+          {
+            "node": "Change notice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Change notice": {
+      "main": [
+        [
+          {
+            "node": "Announce the change (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate and apply": {
+      "main": [
+        [
+          {
+            "node": "Something changed?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Result page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "93ea524a-c247-4853-a6d4-9c2a8447cc85",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "E7SJA0tCuNvR7dw6",
+  "description": "Basic-Auth admin form (/form/org-settings): branding, rules and SLAs, abuse limits and voice, privacy and telemetry, and right-to-erasure. Only changed fields go to the DB validators; changes are versioned and announced.",
+  "tags": []
+}

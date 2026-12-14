@@ -1,0 +1,302 @@
+{
+  "name": "10 Telemetry Emitter",
+  "nodes": [
+    {
+      "id": "8bcba68f-59e8-4c14-b8b3-9e7a9a592a59",
+      "name": "Daily heartbeat",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 6,
+              "triggerAtMinute": 7
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b377777a-d46c-4a43-b44d-0f4e848af106",
+      "name": "Heartbeat request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{ \"kind\": \"heartbeat\" }"
+      }
+    },
+    {
+      "id": "d63a7822-26a0-429d-ac1b-c41ff22674fe",
+      "name": "Build signed payload",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.telemetry_build($1::text, nullif($2::text, '')::jsonb) as t",
+        "options": {
+          "queryReplacement": "={{ [ String($json.kind || \"heartbeat\"), $json.error ? JSON.stringify({ workflow_code: $json.error.workflow_code, node_type: $json.error.node_type, error_class: $json.error.error_class }) : \"\" ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ca726ffb-e3ae-4931-88e4-672cf50a6386",
+      "name": "Called by 04 or 09",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "ce8298ee-bbe3-4e33-9ace-100da903dbac",
+      "name": "Linked and enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.t.send }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "fe92abdf-e543-43ce-854f-4165590c8b73",
+      "name": "Send to agency",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.t.endpoint }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "={{ $json.t.client_id }}"
+            },
+            {
+              "name": "X-Timestamp",
+              "value": "={{ $json.t.timestamp }}"
+            },
+            {
+              "name": "X-Signature",
+              "value": "={{ $json.t.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.t.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "notes": "Why HTTP: posts the exact signed body (byte-for-byte, so the HMAC verifies) to the agency endpoint stored in the client database; no native node exists for it.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "5379e02f-d41f-4c1f-9a60-e86ffeb77d79",
+      "name": "Mark sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.telemetry_mark(($1::text)::bigint, true) as r",
+        "options": {
+          "queryReplacement": "={{ [ String($(\"Build signed payload\").item.json.t.outbox_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "10464359-66b9-4f0f-a2e7-457ea49d6272",
+      "name": "Mark failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.telemetry_mark(($1::text)::bigint, false, $2::text) as r",
+        "options": {
+          "queryReplacement": "={{ [ String($(\"Build signed payload\").item.json.t.outbox_id), (() => { const m = String(($json.error && ($json.error.message || $json.error.description)) || \"\"); return /timeout|timed out|ETIMEDOUT|ECONNABORTED/i.test(m) ? \"TIMEOUT\" : /\\b(401|403)\\b/.test(m) ? \"AUTH\" : /\\b5\\d\\d\\b/.test(m) ? \"UPSTREAM_5XX\" : /\\b(400|422)\\b/.test(m) ? \"VALIDATION\" : \"UNKNOWN\"; })() ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ff87b9c7-0e0f-4156-82bc-eea6b7d9ea0b",
+      "name": "Sticky Note 097c9b63",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        496,
+        192
+      ],
+      "parameters": {
+        "content": "## 10 Telemetry emitter (zero-PII)\nDaily heartbeat, a monthly pulse (called by 04) and error pings (called by 09).\nThe payload is built only inside the database by intake.telemetry_build: allow-listed counts, percentages, codes and enums, checked by telemetry_assert_safe, signed with an HMAC key held in Supabase Vault, and logged in telemetry_outbox so the client can audit every send.\nA failed send is retried 3 times, then marked FAILED. Telemetry never affects intake. If telemetry is switched off, nothing is sent and the skip is logged.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Daily heartbeat": {
+      "main": [
+        [
+          {
+            "node": "Heartbeat request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Heartbeat request": {
+      "main": [
+        [
+          {
+            "node": "Build signed payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signed payload": {
+      "main": [
+        [
+          {
+            "node": "Linked and enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Called by 04 or 09": {
+      "main": [
+        [
+          {
+            "node": "Build signed payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Linked and enabled?": {
+      "main": [
+        [
+          {
+            "node": "Send to agency",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to agency": {
+      "main": [
+        [
+          {
+            "node": "Mark sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "versionId": "5f9355b7-f0e4-4c3a-a91e-9e3d8cccafab",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "LoYKQzBYRXEJfzxU",
+  "description": "Zero-PII telemetry: daily heartbeat, monthly pulse (from 04) and error pings (from 09). Payload built, checked and HMAC-signed inside the database; every send logged in telemetry_outbox.",
+  "tags": []
+}
