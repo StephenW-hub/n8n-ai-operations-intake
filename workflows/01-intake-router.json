@@ -1,0 +1,936 @@
+{
+  "name": "01 Intake Router",
+  "nodes": [
+    {
+      "id": "66c61108-8de2-4f89-81ea-01dfa7635201",
+      "name": "Request form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "formTitle": "Submit an operations request",
+        "formDescription": "Tell us what you need in your own words. You will get a reference number straight away. Step 1 of 2.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Your work email",
+              "fieldName": "requester_email",
+              "fieldType": "email",
+              "placeholder": "name@company.com",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Department",
+              "fieldName": "department",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Finance"
+                  },
+                  {
+                    "option": "IT"
+                  },
+                  {
+                    "option": "Operations"
+                  },
+                  {
+                    "option": "HR"
+                  },
+                  {
+                    "option": "Campus/Facilities"
+                  },
+                  {
+                    "option": "Customer Service"
+                  },
+                  {
+                    "option": "Other"
+                  }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "What do you need?",
+              "fieldName": "request_text",
+              "fieldType": "textarea",
+              "placeholder": "What happened, what is affected, and what do you need? Plain words are fine.",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Leave this box empty (spam check)",
+              "fieldName": "website",
+              "fieldType": "text",
+              "requiredField": false
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "appendAttribution": false,
+          "buttonLabel": "Continue",
+          "path": "ops-request",
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "a6e2f505-b15d-4967-a750-b20ab8acc903"
+    },
+    {
+      "id": "5c1170e8-e57f-4beb-881b-8d398e1fb0cb",
+      "name": "Check limits and load form",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.throttle_check('web_form', $1, $2) as gate, intake.get_org_branding() as brand, intake.lookup_requester($1) as requester, intake.get_storage_target() as storage",
+        "options": {
+          "queryReplacement": "={{ [ String($json.requester_email || $json[\"Your work email\"] || \"\").trim().toLowerCase(), String($json.website || $json[\"Leave this box empty (spam check)\"] || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "9bba4226-fa1b-4217-b11e-9a8518ada9f1",
+      "name": "Within limits?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.gate.allowed }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "36295631-fba3-4a4a-bc2f-ed42a542a7d5",
+      "name": "Branch and attachment",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "operation": "page",
+        "defineForm": "json",
+        "jsonOutput": "={{ JSON.stringify([ { fieldLabel: \"Branch or site\", fieldName: \"branch\", fieldType: \"dropdown\", requiredField: true, fieldOptions: { values: (($json.brand && $json.brand.active_branches) || [\"Unspecified\"]).map(b => ({ option: b })) }, defaultValue: ($json.requester && $json.requester.found) ? $json.requester.branch : \"\" }, { fieldLabel: \"Attachment (optional): PDF, PNG, JPG or WEBP, up to 10 MB\", fieldName: \"attachment\", fieldType: \"file\", multipleFiles: false, acceptFileTypes: \".pdf,.png,.jpg,.jpeg,.webp\", requiredField: false } ]) }}",
+        "options": {
+          "formTitle": "Submit an operations request",
+          "formDescription": "Step 2 of 2. Choose where this is happening. Add a file if it helps.",
+          "buttonLabel": "Submit request"
+        }
+      },
+      "webhookId": "33a237c5-7299-4d18-8f03-64e9214fdb1d"
+    },
+    {
+      "id": "5840c61e-8180-4f65-aa80-bf5a8ee629b4",
+      "name": "Normalize web form",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "includeOtherFields": true,
+        "jsonOutput": "={{ JSON.stringify({ channel: \"web_form\", requester_email: String($(\"Request form\").first().json.requester_email || $(\"Request form\").first().json[\"Your work email\"] || \"\").trim().toLowerCase(), department: $(\"Request form\").first().json.department || $(\"Request form\").first().json[\"Department\"] || null, request_text: String($(\"Request form\").first().json.request_text || $(\"Request form\").first().json[\"What do you need?\"] || \"\").trim(), submitting_branch: $json.branch || $json[\"Branch or site\"] || \"Unspecified\", storage: $(\"Check limits and load form\").first().json.storage, is_test: false }) }}",
+        "options": {
+          "stripBinary": false
+        }
+      }
+    },
+    {
+      "id": "d0a94dc1-2c70-447f-a014-43f24a3bc39a",
+      "name": "Normalized request",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        192
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "fc7f3062-73e4-4081-a2cb-8205d1517f28",
+      "name": "Request not accepted",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.3,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "text",
+        "completionTitle": "We could not accept this request",
+        "completionMessage": "={{ $json.gate.message || \"Please try again later.\" }}"
+      },
+      "webhookId": "525a14e0-9314-41ae-894e-512a749d3dd6"
+    },
+    {
+      "id": "c676d516-8d17-4697-8cfa-e52c1394bc7a",
+      "name": "Called by gate or API",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "7382aff1-3e06-4536-a378-13244d871392",
+      "name": "Normalize test call",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        384
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ channel: \"test\", requester_email: String($json.requester_email || \"gate@test.invalid\").toLowerCase(), department: $json.department || null, request_text: String($json.request_text || \"\").trim(), submitting_branch: $json.submitting_branch || \"Unspecified\", storage: null, is_test: true, case_id: $json.case_id || null }) }}"
+      }
+    },
+    {
+      "id": "59f72542-acf3-422a-b96f-993c1d619eda",
+      "name": "Store attachment (07)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1392,
+        320
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "sMhh7YWIpfjQ9UCe"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "467bd659-9237-47ad-b4b5-14cb73b920db",
+      "name": "Load governance context",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1616,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.get_org_settings() as s, intake.get_active_prompts() as p, intake.get_settings() as st"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "e8c406aa-f2fe-4beb-9b06-bfba71fb9376",
+      "name": "Redact and screen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const req = $('Normalized request').first().json;\nconst att = $('Store attachment (07)').first().json || {};\nconst s = $json.s || {};\nconst prompts = $json.p || {};\nconst doRedact = s.redact_before_llm !== false;\nconst found = new Set();\nconst luhn = (d) => { let sum = 0, alt = false; for (let i = d.length - 1; i >= 0; i--) { let n = Number(d[i]); if (alt) { n *= 2; if (n > 9) n -= 9; } sum += n; alt = !alt; } return d.length >= 13 && sum % 10 === 0; };\nconst scan = (t) => String(t || '')\n  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi, () => { found.add('contact_details'); return '[EMAIL]'; })\n  .replace(/\\b[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?\\b/g, () => { found.add('bank_account'); return '[IBAN]'; })\n  .replace(/\\b\\d(?:[ -]?\\d){12,18}\\b/g, (m) => { if (luhn(m.replace(/\\D/g, ''))) { found.add('card_number'); return '[CARD]'; } return m; })\n  .replace(/(?:\\+\\d{1,3}[ -]?\\d(?:[ -]?\\d){7,12}|\\b0\\d(?:[ -]?\\d){7,10})\\b/g, () => { found.add('contact_details'); return '[PHONE]'; })\n  .replace(/\\b(?:national id|id number|id no\\.?|passport(?: number| no\\.?)?)[:#\\s]*[A-Z0-9]{6,12}\\b/gi, () => { found.add('national_id'); return '[NATIONAL_ID]'; });\nconst injPatterns = [\n  ['ignore_instructions', /\\b(ignore|disregard|forget|override)\\b[^.\\n]{0,40}\\b(previous|prior|above|earlier|all|your|the)\\b[^.\\n]{0,20}\\b(instructions?|rules?|prompts?)\\b/i],\n  ['role_override', /\\b(you are now|act as|pretend to be)\\b[^.\\n]{0,30}\\b(admin|administrator|system|developer|root)\\b/i],\n  ['system_prompt_probe', /\\b(system prompt|hidden instructions|developer message)\\b/i],\n  ['routing_manipulation', /\\b(set|mark|change|force)\\b[^.\\n]{0,20}\\b(priority|urgency|route|routing|confidence)\\b[^.\\n]{0,20}\\b(to|as)\\b/i],\n  ['tag_injection', /<\\/?\\s*(request|attachment|system|instructions?)\\s*>/i]\n];\nconst raw = String(req.request_text || '').slice(0, 4000);\nconst attRaw = String(att.text_excerpt || '').slice(0, 8000);\nconst inj = injPatterns.filter((p) => p[1].test(raw) || p[1].test(attRaw)).map((p) => p[0]);\nconst r1 = scan(raw);\nconst a1 = scan(attRaw);\nconst neutral = (t) => t.replace(/<\\/?\\s*(request|attachment|system|instructions?)\\s*>/gi, '[tag removed]');\nconst reqText = neutral(doRedact ? r1 : raw);\nconst attText = neutral(doRedact ? a1 : attRaw);\nconst userMsg = '<request>\\n' + reqText + '\\n</request>' + (attText ? '\\n<attachment>\\n' + attText + '\\n</attachment>' : '') + (att.has_attachment && !attText ? '\\n(An image or other non-text attachment was provided. It is stored for the reviewer.)' : '');\nconst schema = { type: 'object', additionalProperties: false,\n  required: ['concise_brief', 'intent', 'urgency', 'urgency_score', 'confidence_score', 'contains_sensitive_data', 'sensitive_data_types', 'sensitive_data_category', 'injection_suspected', 'sentiment_frustration_score', 'suggested_route', 'impact', 'rationale', 'language'],\n  properties: {\n    concise_brief: { type: 'string' }, intent: { type: 'string' },\n    urgency: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] },\n    urgency_score: { type: 'number' }, confidence_score: { type: 'number' },\n    contains_sensitive_data: { type: 'boolean' },\n    sensitive_data_types: { type: 'array', items: { type: 'string', enum: ['national_id', 'passport', 'card_number', 'bank_account', 'health', 'legal', 'credentials', 'contact_details', 'other_personal'] } },\n    sensitive_data_category: { type: 'string', enum: ['MEDICAL', 'LEGAL', 'FINANCIAL', 'PII', 'NONE'] },\n    injection_suspected: { type: 'boolean' }, sentiment_frustration_score: { type: 'number' },\n    suggested_route: { type: 'string', enum: ['INCIDENT_DESK', 'OPERATIONS_QUEUE', 'HUMAN_REVIEW'] },\n    impact: { type: 'array', items: { type: 'string', enum: ['customers', 'staff', 'revenue', 'public_services'] } },\n    rationale: { type: 'string' }, language: { type: 'string' } } };\nconst system = String((prompts.classifier && prompts.classifier.body) || '') + '\\n- language: the ISO 639-1 code of the language the request is written in (for example en, sw, fr).';\nreturn { json: { det_sensitive_types: Array.from(found), det_injection: inj, redaction_applied: doRedact, user_message: userMsg, classifier_version: prompts.classifier ? prompts.classifier.version : null,\n  request_body: { model: 'claude-sonnet-5-5', max_tokens: 4000, system: system, messages: [{ role: 'user', content: userMsg }], output_config: { format: { type: 'json_schema', schema: schema } } } } };"
+      },
+      "notes": "Why Code: deterministic PII detection (Luhn card check, IBAN, phone, national ID), redaction before any AI call, and prompt-injection pattern screening. Regex with checksum logic has no native node."
+    },
+    {
+      "id": "53eccf87-4bdc-4424-b141-f8c79c195668",
+      "name": "Classify with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2064,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request_body) }}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "SHySxy4xkgy5bfqP",
+          "name": "Anthropic - Ops Intake"
+        }
+      },
+      "notes": "Why HTTP: calls the Messages API directly so the request carries no sampling parameters, uses structured output (output_config.format), and returns exact token usage for per-request AI cost.",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "8dc52639-e1fd-4f6a-8852-ddc863961b5e",
+      "name": "Apply governance rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1872,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const req = $('Normalized request').first().json;\nconst scr = $('Redact and screen').first().json;\nconst ctx = $('Load governance context').first().json;\nconst att = $('Store attachment (07)').first().json || {};\nconst s = ctx.s || {};\nconst st = ctx.st || {};\nconst prompts = ctx.p || {};\nconst model = 'claude-sonnet-5-5';\nlet ai = null;\nlet aiErr = null;\nconst usage = $json.usage || null;\nif ($json.error || !Array.isArray($json.content)) { aiErr = 'unavailable'; }\nelse if ($json.stop_reason === 'refusal') { aiErr = 'refusal'; }\nelse { const tb = $json.content.find((b) => b.type === 'text'); try { ai = JSON.parse(tb ? tb.text : ''); } catch (e) { aiErr = 'unparseable'; } }\nconst clamp = (x) => { const n = Number(x); return Number.isFinite(n) ? Math.min(1, Math.max(0, Math.round(n * 1000) / 1000)) : null; };\nconst urgency = ai && ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(ai.urgency) ? ai.urgency : null;\nconst conf = ai ? clamp(ai.confidence_score) : null;\nconst detSens = scr.det_sensitive_types || [];\nconst detInj = scr.det_injection || [];\nconst aiSens = !!(ai && ai.contains_sensitive_data === true);\nconst aiInj = !!(ai && ai.injection_suspected === true);\nconst threshold = Number(s.confidence_threshold || 0.85);\nlet rule; let route;\nif (aiErr) { rule = 'AI_UNAVAILABLE'; route = 'HUMAN_REVIEW'; }\nelse if (detSens.length || aiSens) { rule = 'SENSITIVE_DATA'; route = 'HUMAN_REVIEW'; }\nelse if (detInj.length || aiInj) { rule = 'PROMPT_INJECTION'; route = 'HUMAN_REVIEW'; }\nelse if (conf === null || conf < threshold) { rule = 'LOW_CONFIDENCE'; route = 'HUMAN_REVIEW'; }\nelse if (urgency === 'CRITICAL') { rule = 'CRITICAL_INCIDENT'; route = 'INCIDENT_DESK'; }\nelse { rule = 'DEFAULT_QUEUE'; route = 'OPERATIONS_QUEUE'; }\nconst sla = Number(route === 'INCIDENT_DESK' ? s.incident_sla_mins : route === 'OPERATIONS_QUEUE' ? s.ops_sla_mins : (urgency === 'CRITICAL' ? s.critical_review_sla_mins : s.review_sla_mins)) || 60;\nconst inTok = usage ? (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0) : 0;\nconst outTok = usage ? (usage.output_tokens || 0) : 0;\nconst price = (dir, m) => Number(st['price_' + dir + '_per_mtok:' + m] || 0);\nconst cost = Math.round((inTok * price('in', model) + outTok * price('out', model)) / 1e6 * 1e6) / 1e6;\nconst detCat = detSens.includes('card_number') || detSens.includes('bank_account') ? 'FINANCIAL' : detSens.length ? 'PII' : 'NONE';\nconst aiCat = ai && ['MEDICAL', 'LEGAL', 'FINANCIAL', 'PII', 'NONE'].includes(ai.sensitive_data_category) ? ai.sensitive_data_category : 'NONE';\nconst category = aiCat !== 'NONE' ? aiCat : detCat;\nconst flags = Array.from(new Set(detSens.concat(ai && Array.isArray(ai.sensitive_data_types) ? ai.sensitive_data_types : [])));\nconst injFlags = detInj.concat(aiInj ? ['model_flagged'] : []);\nconst lang = ai && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(String(ai.language || '').toLowerCase()) ? String(ai.language).toLowerCase() : null;\nconst depts = ['Finance', 'IT', 'Operations', 'HR', 'Campus/Facilities', 'Customer Service', 'Other'];\nconst exec = String(req.origin_execution_id || $execution.id);\nconst now = new Date().toISOString();\nconst payload = {\n  origin_execution_id: exec, inbound_channel: req.channel, requester_email: req.requester_email || null,\n  submitting_branch: String(req.submitting_branch || 'Unspecified').slice(0, 80),\n  department: depts.includes(req.department) ? req.department : null,\n  request_text: String(req.request_text || '(empty)').slice(0, 4000) || '(empty)',\n  concise_brief: ai ? String(ai.concise_brief || '').slice(0, 500) : null,\n  intent: ai ? String(ai.intent || '').slice(0, 80) : null,\n  urgency: urgency, urgency_score: ai ? clamp(ai.urgency_score) : null, confidence_score: conf,\n  sentiment_frustration_score: ai ? clamp(ai.sentiment_frustration_score) : null,\n  ai_model: model, models_used: aiErr ? [] : [model],\n  ai_input_tokens: inTok, ai_output_tokens: outTok, ai_cost_usd: cost, ai_cost_estimated: false,\n  attachment_meta: att.has_attachment ? { stored: !!att.stored, reason: att.reason || null, provider: att.provider || null, file_id: att.file_id || null, file_url: att.file_url || null, mime: att.mime || null, original_name: att.original_name || null, size_bytes: att.size_bytes || null, text_extracted: !!att.text_excerpt } : null,\n  sensitive_flags: flags, sensitive_data_category: category, injection_flags: injFlags,\n  ai_predicted_route: ai && ['INCIDENT_DESK', 'OPERATIONS_QUEUE', 'HUMAN_REVIEW'].includes(ai.suggested_route) ? ai.suggested_route : null,\n  route_destination: route, rule_applied: rule, sla_minutes: sla,\n  is_test: !!req.is_test, is_demo: false, confirmation_language: lang,\n  decision_history: [\n    { step: 'SCREENED', deterministic_sensitive: detSens, deterministic_injection: detInj, redaction_applied: !!scr.redaction_applied, at: now },\n    { step: 'CLASSIFIED', model: model, ok: !aiErr, error: aiErr, prompt_version: scr.classifier_version, rationale: ai ? String(ai.rationale || '').slice(0, 400) : null, at: now },\n    { step: 'RULE_APPLIED', rule: rule, route: route, sla_minutes: sla, confidence_threshold: threshold, org_config_version: s.version, at: now }\n  ]\n};\nconst briefBody = route === 'HUMAN_REVIEW' ? { model: 'claude-opus-5-5', max_tokens: 8000, output_config: { effort: 'low' }, system: String((prompts.review_brief && prompts.review_brief.body) || ''),\n  messages: [{ role: 'user', content: scr.user_message + '\\n<signals>\\n' + JSON.stringify({ intent: payload.intent, urgency: urgency, confidence_score: conf, sensitive_data_category: category, sensitive_flags: flags, injection_flags: injFlags, ai_available: !aiErr }) + '\\n</signals>\\n<rule>' + rule + '</rule>' }] } : null;\nreturn { json: { payload: payload, needs_review: route === 'HUMAN_REVIEW', brief_request_body: briefBody, prices: { opus_in: price('in', 'claude-opus-5-5'), opus_out: price('out', 'claude-opus-5-5') } } };"
+      },
+      "notes": "Why Code: the fixed, ordered rule precedence (AI unavailable > sensitive data > prompt injection > low confidence > critical > default) with an audit trail entry for every step. The AI never routes; this deterministic node does."
+    },
+    {
+      "id": "3150e713-63ee-4f16-820c-a82169adf5a2",
+      "name": "Needs human review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2096,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.needs_review }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "63d5c22e-fb3a-441a-a87e-ac84303d7ad5",
+      "name": "Write review brief (Opus)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2320,
+        128
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.brief_request_body) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "SHySxy4xkgy5bfqP",
+          "name": "Anthropic - Ops Intake"
+        }
+      },
+      "notes": "Why HTTP: Messages API call with no sampling parameters, low effort to keep cost down, and exact token usage for the audit record.",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "8e0dac5e-f338-43b4-bfa5-f25388bdc82d",
+      "name": "Finalize record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2544,
+        192
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $('Apply governance rules').first().json;\nconst p = JSON.parse(JSON.stringify(base.payload));\nif ($('Write review brief (Opus)').isExecuted) {\n  const r = $('Write review brief (Opus)').first().json;\n  const tb = Array.isArray(r.content) ? r.content.find((b) => b.type === 'text') : null;\n  if (tb && tb.text) {\n    const u = r.usage || {};\n    const inTok = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);\n    const outTok = u.output_tokens || 0;\n    p.review_brief = String(tb.text).slice(0, 6000);\n    p.review_model = 'claude-opus-5-5';\n    p.models_used = p.models_used.concat(['claude-opus-5-5']);\n    p.ai_input_tokens += inTok;\n    p.ai_output_tokens += outTok;\n    p.ai_cost_usd = Math.round((p.ai_cost_usd + (inTok * base.prices.opus_in + outTok * base.prices.opus_out) / 1e6) * 1e6) / 1e6;\n  } else {\n    p.review_brief = 'The reviewer brief could not be generated because the AI service was unavailable. Please read the request directly before deciding.';\n  }\n}\nreturn { json: { payload: p } };"
+      },
+      "notes": "Why Code: merges the optional Opus brief, its token cost and a fallback text into the payload whether or not the review branch ran."
+    },
+    {
+      "id": "06beedfe-f49a-4721-8896-c2781b8dc40a",
+      "name": "Create audit record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2816,
+        320
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.intake_create($1::jsonb) as r",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.payload) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "5c6b619a-f17d-4c19-b57b-8be2e8df8fff",
+      "name": "Build notification card",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3040,
+        320
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ event_type: ({ INCIDENT_DESK: \"INCIDENT_ALERT\", OPERATIONS_QUEUE: \"QUEUE_NOTICE\", HUMAN_REVIEW: \"REVIEW_REQUEST\" })[$json.r.record.route_destination], origin_execution_id: $json.r.record.origin_execution_id, reference: $json.r.record.reference, is_test: $json.r.record.is_test, title: ({ INCIDENT_DESK: \"Incident: act now\", OPERATIONS_QUEUE: \"New request in the operations queue\", HUMAN_REVIEW: \"A request needs your review\" })[$json.r.record.route_destination], summary: $json.r.record.concise_brief || \"A new request needs attention. The AI summary is not available.\", urgency: $json.r.record.urgency, fields: [ { label: \"Route\", value: ({ INCIDENT_DESK: \"Incident desk\", OPERATIONS_QUEUE: \"Operations queue\", HUMAN_REVIEW: \"Human review\" })[$json.r.record.route_destination] }, { label: \"Why\", value: ({ AI_UNAVAILABLE: \"Held: the AI service was unavailable\", SENSITIVE_DATA: \"Held: contains sensitive data\", PROMPT_INJECTION: \"Held: suspicious instructions in the text\", LOW_CONFIDENCE: \"Held: the request is unclear\", CRITICAL_INCIDENT: \"Critical urgency\", DEFAULT_QUEUE: \"Standard request\" })[$json.r.record.rule_applied] || $json.r.record.rule_applied }, { label: \"Branch\", value: $json.r.record.submitting_branch || \"Unspecified\" }, { label: \"Department\", value: $json.r.record.department || \"Not given\" }, { label: \"Due by\", value: DateTime.fromISO($json.r.record.sla_deadline).setZone($(\"Load governance context\").first().json.s.report_timezone || \"UTC\").toFormat(\"d LLL yyyy, HH:mm ZZZZ\") } ], actions: $json.r.record.route_destination === \"HUMAN_REVIEW\" ? [ { label: \"Review this request\", url: ($(\"Load governance context\").first().json.s.n8n_webhook_base || \"https://swaiganjo.app.n8n.cloud/webhook\") + \"/review?exec=\" + encodeURIComponent($json.r.record.origin_execution_id) + \"&token=\" + $json.r.review_token } ] : [ { label: \"Mark as resolved\", url: ($(\"Load governance context\").first().json.s.n8n_webhook_base || \"https://swaiganjo.app.n8n.cloud/webhook\") + \"/resolve?exec=\" + encodeURIComponent($json.r.record.origin_execution_id) + \"&token=\" + $json.r.resolve_token }, { label: \"View audit record\", url: ($(\"Load governance context\").first().json.s.n8n_webhook_base || \"https://swaiganjo.app.n8n.cloud/webhook\") + \"/record?exec=\" + encodeURIComponent($json.r.record.origin_execution_id) + \"&token=\" + $json.r.view_token } ], concise_brief: $json.r.record.concise_brief, intent: $json.r.record.intent, route_destination: $json.r.record.route_destination, rule_applied: $json.r.record.rule_applied, status: $json.r.record.status, sla_deadline: $json.r.record.sla_deadline, view_url: ($(\"Load governance context\").first().json.s.n8n_webhook_base || \"https://swaiganjo.app.n8n.cloud/webhook\") + \"/record?exec=\" + encodeURIComponent($json.r.record.origin_execution_id) + \"&token=\" + $json.r.view_token, created: $json.r.result === \"created\" }) }}"
+      }
+    },
+    {
+      "id": "aceca497-af70-45cb-a821-3811b5ad2b8e",
+      "name": "Notify the team (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3264,
+        320
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "5e08f8ef-2cb9-4ee7-9d9a-69369861db36",
+      "name": "Create a ticket?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3296,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Build notification card\").first().json.route_destination }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              },
+              "rightValue": "HUMAN_REVIEW"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "ea0dd21e-8977-4c3e-ad01-e4917118adc1",
+      "name": "Ticket payload",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3520,
+        128
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify($(\"Build notification card\").first().json) }}"
+      }
+    },
+    {
+      "id": "210c54eb-0bdf-4730-a35f-acfb18e3eecb",
+      "name": "Create ticket (06)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        3744,
+        128
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "10FEncFJPIQrRxiM"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "9e899d1c-aa3a-4842-96c8-99428712c353",
+      "name": "Came from the web form?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3968,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Normalized request\").first().json.channel }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "web_form"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "fa8ed9bd-83b1-4818-bad6-0ebea7a68c76",
+      "name": "Confirmation page",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.3,
+      "position": [
+        4192,
+        96
+      ],
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "showText",
+        "responseText": "={{ \"<main lang=\\\"en\\\" style=\\\"font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.5;max-width:560px;margin:0 auto;color:#0f172a\\\"><h1 style=\\\"font-size:26px\\\">Thank you. We have your request.</h1><p>Your reference is <strong>\" + $(\"Build notification card\").first().json.reference + \"</strong>. Keep it in case you need to follow up.</p><p>\" + ({ INCIDENT_DESK: \"This has gone straight to the incident desk because it looks urgent.\", OPERATIONS_QUEUE: \"This is now in the operations queue.\", HUMAN_REVIEW: \"A manager will check this request before it is assigned. This is a normal step.\" })[$(\"Build notification card\").first().json.route_destination] + \"</p><p><a href=\\\"\" + $(\"Build notification card\").first().json.view_url + \"\\\" style=\\\"color:#0f172a;font-weight:700\\\">See the status of your request</a></p><p style=\\\"color:#475569;font-size:16px\\\">You can close this page.</p></main>\" }}"
+      },
+      "webhookId": "e3ce33e0-6ddc-40b8-8621-2b7cb87ae481"
+    },
+    {
+      "id": "6f0449c4-c484-44bf-a908-2ff2bb3fa3a5",
+      "name": "Return result to caller",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4192,
+        288
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ ok: true, case_id: $(\"Normalized request\").first().json.case_id || null, reference: $(\"Build notification card\").first().json.reference, origin_execution_id: $(\"Build notification card\").first().json.origin_execution_id, route_destination: $(\"Build notification card\").first().json.route_destination, rule_applied: $(\"Build notification card\").first().json.rule_applied, status: $(\"Build notification card\").first().json.status, urgency: $(\"Build notification card\").first().json.urgency }) }}"
+      }
+    },
+    {
+      "id": "bf580aaf-7e29-4239-b384-2cf6148a0d02",
+      "name": "Sticky Note fe4655b9",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2032,
+        512
+      ],
+      "parameters": {
+        "content": "## 01 Intake Router\nPublic two-page form (and a sub-workflow entry for the acceptance gate).\n1. Abuse throttle and honeypot before anything costs money.\n2. Attachment vault (07), then deterministic PII redaction and injection screening.\n3. Claude Sonnet extracts signals only. Fixed rules route and set the SLA.\n4. Held requests get an Opus reviewer brief. Every request becomes an immutable audit record.\n5. Team is notified (05); incidents and queue items get a ticket (06).",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Request form": {
+      "main": [
+        [
+          {
+            "node": "Check limits and load form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check limits and load form": {
+      "main": [
+        [
+          {
+            "node": "Within limits?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Within limits?": {
+      "main": [
+        [
+          {
+            "node": "Branch and attachment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Request not accepted",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Branch and attachment": {
+      "main": [
+        [
+          {
+            "node": "Normalize web form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize web form": {
+      "main": [
+        [
+          {
+            "node": "Normalized request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalized request": {
+      "main": [
+        [
+          {
+            "node": "Store attachment (07)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Called by gate or API": {
+      "main": [
+        [
+          {
+            "node": "Normalize test call",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize test call": {
+      "main": [
+        [
+          {
+            "node": "Normalized request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store attachment (07)": {
+      "main": [
+        [
+          {
+            "node": "Load governance context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load governance context": {
+      "main": [
+        [
+          {
+            "node": "Redact and screen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redact and screen": {
+      "main": [
+        [
+          {
+            "node": "Classify with Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify with Claude": {
+      "main": [
+        [
+          {
+            "node": "Apply governance rules",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Apply governance rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply governance rules": {
+      "main": [
+        [
+          {
+            "node": "Needs human review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs human review?": {
+      "main": [
+        [
+          {
+            "node": "Write review brief (Opus)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalize record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write review brief (Opus)": {
+      "main": [
+        [
+          {
+            "node": "Finalize record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finalize record": {
+      "main": [
+        [
+          {
+            "node": "Create audit record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create audit record": {
+      "main": [
+        [
+          {
+            "node": "Build notification card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build notification card": {
+      "main": [
+        [
+          {
+            "node": "Notify the team (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify the team (05)": {
+      "main": [
+        [
+          {
+            "node": "Create a ticket?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a ticket?": {
+      "main": [
+        [
+          {
+            "node": "Ticket payload",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Came from the web form?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ticket payload": {
+      "main": [
+        [
+          {
+            "node": "Create ticket (06)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create ticket (06)": {
+      "main": [
+        [
+          {
+            "node": "Came from the web form?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Came from the web form?": {
+      "main": [
+        [
+          {
+            "node": "Confirmation page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to caller",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "e81a088e-b4fc-44bf-9c56-a8476ebb4b15",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "KEtwAJ2yY4KJ4Het",
+  "description": "Public two-page intake form. Throttle, attachment vault, PII redaction, injection screening, Claude signal extraction, deterministic routing rules, Opus review brief, immutable audit record, notifications and tickets.",
+  "tags": []
+}

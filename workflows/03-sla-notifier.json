@@ -1,0 +1,269 @@
+{
+  "name": "03 SLA Notifier",
+  "nodes": [
+    {
+      "id": "61f2a4ee-f47e-4ae4-83cf-a4c7085055c8",
+      "name": "Signed SLA ping",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sla-notifier",
+        "responseMode": "onReceived",
+        "options": {
+          "noResponseBody": true
+        }
+      },
+      "webhookId": "928f3004-56a2-479c-a38b-645549c62bdb"
+    },
+    {
+      "id": "bbb5a9be-3924-452c-9fe1-deb5d7650be0",
+      "name": "Verify and take dispatch",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.internal_dispatch_take(($1::text)::bigint, $2::text, $3::text) as d, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base, coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') as tz",
+        "options": {
+          "queryReplacement": "={{ [ String(/^[0-9]{1,18}$/.test(String($json.body.dispatch_id)) ? $json.body.dispatch_id : 0), String($json.headers[\"x-timestamp\"] || \"\"), String($json.headers[\"x-signature\"] || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "89adcb41-af67-42a7-b88f-4aecac326d6e",
+      "name": "Signed and new?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.d.ok === true && $json.d.result === \"taken\" && $json.d.hook === \"sla_escalation\" }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "c812d465-5e1f-4c37-bd42-eaa0f27f3ca4",
+      "name": "One item per overdue request",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "d.payload.records",
+        "include": "selectedOtherFields",
+        "fieldsToInclude": "base,tz",
+        "options": {
+          "destinationFieldName": "rec"
+        }
+      }
+    },
+    {
+      "id": "a8e85144-0ce7-443d-bc3f-0fc029a6d98d",
+      "name": "Build escalation card",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify((() => { const r = $json.rec; const review = r.link_purpose === \"review\"; const mins = Math.max(0, Math.floor((Date.now() - new Date(r.sla_deadline).getTime()) / 60000)); const ROUTE = { INCIDENT_DESK: \"Incident desk\", OPERATIONS_QUEUE: \"Operations queue\", HUMAN_REVIEW: \"Human review\" }; const url = $json.base + (review ? \"/review\" : \"/resolve\") + \"?exec=\" + encodeURIComponent(r.origin_execution_id) + \"&token=\" + r.link_token; return { event_type: \"SLA_ESCALATION\", origin_execution_id: r.origin_execution_id, reference: r.reference, is_test: r.is_test === true, title: review ? \"Overdue review: decision needed\" : \"Overdue incident: still open\", summary: r.concise_brief || (review ? \"A held request has not been reviewed in time.\" : \"An incident has not been resolved in time.\"), urgency: r.urgency || (review ? \"HIGH\" : \"CRITICAL\"), fields: [ { label: \"Overdue by\", value: mins < 60 ? mins + \" min\" : Math.floor(mins / 60) + \" h \" + (mins % 60) + \" min\" }, { label: \"Was due\", value: DateTime.fromISO(r.sla_deadline).setZone($json.tz).toFormat(\"d LLL yyyy, HH:mm ZZZZ\") }, { label: \"Route\", value: ROUTE[r.route_destination] || r.route_destination }, { label: \"Branch\", value: r.submitting_branch || \"Unspecified\" }, { label: \"Department\", value: r.department || \"Not given\" } ], actions: [ { label: review ? \"Review this request now\" : \"Mark as resolved\", url: url } ] }; })()) }}"
+      }
+    },
+    {
+      "id": "c9a869cc-58bc-473c-8caf-a26485beb7a7",
+      "name": "Escalate (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "81894d0f-347d-4b5e-8827-d1665aeb8c40",
+      "name": "Fallback timer (self-hosted only)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        224
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      },
+      "disabled": true
+    },
+    {
+      "id": "ac04afd0-e02a-4e65-a4c4-2ea1aac78120",
+      "name": "Run SLA tick",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        224
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.cron_sla_tick() as tick"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "6f9d56b7-a443-4d7b-ba80-f9960fc5f459",
+      "name": "Sticky Note ddd873ba",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        496,
+        224
+      ],
+      "parameters": {
+        "content": "## 03 SLA notifier\nThe database runs the SLA sweep every 5 minutes with pg_cron (no n8n executions). When something is overdue it posts an ID-only ping here, signed with an HMAC key held in Supabase Vault.\nThe database verifies the signature and timestamp, hands over the overdue records once, and mints one expiring escalation link per record (review link for held requests, resolve link for incidents). Each becomes an SLA_ESCALATION card via 05.\nThe disabled timer is for self-hosted installs without pg_cron.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Signed SLA ping": {
+      "main": [
+        [
+          {
+            "node": "Verify and take dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and take dispatch": {
+      "main": [
+        [
+          {
+            "node": "Signed and new?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signed and new?": {
+      "main": [
+        [
+          {
+            "node": "One item per overdue request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per overdue request": {
+      "main": [
+        [
+          {
+            "node": "Build escalation card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build escalation card": {
+      "main": [
+        [
+          {
+            "node": "Escalate (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fallback timer (self-hosted only)": {
+      "main": [
+        [
+          {
+            "node": "Run SLA tick",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "fffd6a09-b21d-42a0-91eb-9215ca9ea02d",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "oQXy1oh07kDBwlL1",
+  "description": "Receives the database's HMAC-signed SLA ping, verifies it in the DB, and sends one SLA_ESCALATION card per overdue request (with a fresh, expiring review or resolve link) via 05.",
+  "tags": []
+}

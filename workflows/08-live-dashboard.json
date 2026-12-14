@@ -1,0 +1,164 @@
+{
+  "name": "08 Live Dashboard",
+  "nodes": [
+    {
+      "id": "1fc7dde4-855a-479d-b7fc-f2aacc4ac65d",
+      "name": "Dashboard opened",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "ops-dashboard",
+        "authentication": "basicAuth",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "20210b0a-1547-4539-ad73-07887f9d1ba6",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "QTk4ZZodUU0i7Db6",
+          "name": "Ops Intake - Admin Form"
+        }
+      }
+    },
+    {
+      "id": "2705175a-6fb1-40d2-906d-0a511d277044",
+      "name": "Load month snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.report_snapshot($1::date, $2::text) as snap, intake.get_org_branding() as brand, $1::text as month, $2::text as scope",
+        "options": {
+          "queryReplacement": "={{ [ /^\\d{4}-(0[1-9]|1[0-2])$/.test(String($json.query.month || \"\")) ? $json.query.month + \"-01\" : $now.startOf(\"month\").toISODate(), $json.query.scope === \"live\" ? \"live\" : \"demo\" ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ca90f663-65b2-4aba-a8ff-25ad07ab1ab8",
+      "name": "Render dashboard",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const j = $json; const s = j.snap || {}; const sc = s.scorecards || {}; const b = j.brand || {};\nconst esc = (v) => String(v == null ? '' : v).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst hex = (v, f) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : f);\nconst P = hex(b.primary_hex, '#0f172a'); const A = hex(b.accent_hex, '#047857'); const org = esc(b.org_name || 'Operations');\nconst f = (n, d) => (n == null || isNaN(Number(n))) ? 'n/a' : Number(n).toLocaleString('en-US', { maximumFractionDigits: d == null ? 1 : d });\nconst cur = s.currency_code || 'USD';\nconst R = { INCIDENT_DESK: 'Incident desk', OPERATIONS_QUEUE: 'Operations queue', HUMAN_REVIEW: 'Human review', LOW_CONFIDENCE: 'Unclear requests held', SENSITIVE_DATA: 'Sensitive data held', PROMPT_INJECTION: 'Suspicious text held' };\nconst C = { web_form: 'Web form', email: 'Email', whatsapp: 'WhatsApp', api: 'API', voice: 'Voice', test: 'Test' };\nconst nice = (k) => String(k || '').split(' / ').map((x) => R[x] || x).join(' / ');\nconst month = DateTime.fromISO(j.month); const label = month.toFormat('LLLL yyyy');\nconst tile = (t, v, sub) => '<li class=\"tile\"><span class=\"t\">' + esc(t) + '</span><span class=\"v\">' + esc(v) + '</span>' + (sub ? '<span class=\"s\">' + esc(sub) + '</span>' : '') + '</li>';\nconst bars = (title, rows, val, lab, unit) => { const max = Math.max(1, ...rows.map(val)); return '<figure><figcaption>' + esc(title) + '</figcaption><div aria-hidden=\"true\">' + rows.map((r) => '<div class=\"bar\"><span class=\"bl\">' + esc(lab(r)) + '</span><span class=\"bt\"><span class=\"bf\" style=\"width:' + Math.round(val(r) / max * 100) + '%\"></span></span><span class=\"bv\">' + esc(f(val(r)) + (unit || '')) + '</span></div>').join('') + '</div></figure>'; };\nconst table = (cap, head, rows) => '<table><caption>' + esc(cap) + '</caption><thead><tr>' + head.map((h) => '<th scope=\"col\">' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + rows.map((r) => '<tr>' + r.map((c, i) => i === 0 ? '<th scope=\"row\">' + esc(c) + '</th>' : '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';\nconst trend = s.trend || []; const routing = s.routing || []; const ch = s.by_channel || [];\nconst months = [0, 1, 2, 3, 4, 5].map((i) => DateTime.now().startOf('month').minus({ months: i }));\nconst body =\n  '<form method=\"get\" action=\"ops-dashboard\" class=\"filters\"><label for=\"m\">Month</label><select id=\"m\" name=\"month\">' + months.map((m) => '<option value=\"' + m.toFormat('yyyy-MM') + '\"' + (m.toFormat('yyyy-MM') === month.toFormat('yyyy-MM') ? ' selected' : '') + '>' + m.toFormat('LLLL yyyy') + '</option>').join('') + '</select>' +\n  '<label for=\"sc\">Data</label><select id=\"sc\" name=\"scope\"><option value=\"live\"' + (j.scope === 'live' ? ' selected' : '') + '>Live requests</option><option value=\"demo\"' + (j.scope === 'demo' ? ' selected' : '') + '>Demo data</option></select><button type=\"submit\">Show</button></form>' +\n  '<h1>Operations dashboard: ' + esc(label) + (j.scope === 'demo' ? ' (demo data)' : '') + '</h1>' +\n  '<h2 class=\"sr\">Key figures</h2><ul class=\"tiles\">' + tile('Requests', f(sc.total_requests, 0), sc.mom_delta_pct != null ? (sc.mom_delta_pct >= 0 ? 'Up ' : 'Down ') + f(Math.abs(sc.mom_delta_pct)) + '% on last month' : '') + tile('SLA compliance', f(sc.sla_compliance_pct) + '%', f(sc.sla_breaches, 0) + ' breaches') + tile('Routed automatically', f(sc.auto_routed, 0), f(sc.human_review, 0) + ' held for review') + tile('Admin hours saved', f(sc.admin_hours_saved), cur + ' ' + f(sc.labor_value_local, 0) + ' of time') + tile('AI cost', cur + ' ' + f(sc.ai_cost_local, 2), 'ROI ' + f(sc.roi_multiple) + 'x') + tile('Risks caught', f((sc.sensitive_catches || 0) + (sc.injection_blocks || 0), 0), f(sc.sensitive_catches, 0) + ' sensitive, ' + f(sc.injection_blocks, 0) + ' suspicious') + '</ul>' +\n  '<div class=\"grid\"><section><h2>Where requests went</h2>' + bars('Requests by route', routing, (r) => r.requests, (r) => R[r.route] || r.route) + table('Requests by route', ['Route', 'Requests', 'SLA breaches'], routing.map((r) => [R[r.route] || r.route, f(r.requests, 0), f(r.sla_breaches, 0)])) + '</section>' +\n  '<section><h2>Trend</h2>' + bars('Requests per month', trend, (t) => t.total_requests, (t) => DateTime.fromISO(t.period_month).toFormat('LLL')) + table('Monthly trend', ['Month', 'Requests', 'SLA compliance', 'Hours saved'], trend.map((t) => [DateTime.fromISO(t.period_month).toFormat('LLL yyyy'), f(t.total_requests, 0), f(t.sla_compliance_pct) + '%', f(t.admin_hours_saved)])) + '</section>' +\n  '<section><h2>Channels</h2>' + table('Requests by channel', ['Channel', 'Requests', 'Unclear', 'SLA breaches', 'Frustration (0 to 1)'], ch.map((c) => [C[c.channel] || c.channel, f(c.volume, 0), f(c.ambiguity_rate_pct) + '%', f(c.sla_breach_rate_pct) + '%', f(c.frustration_index, 2)])) + '</section>' +\n  '<section><h2>Where time is lost</h2>' + table('Biggest sources of lost time', ['Where', 'Hours lost', 'SLA breaches'], (s.bleed_candidates || []).slice(0, 6).map((c) => [nice(c.key), f(c.hours_lost), c.sla_breaches == null ? 'n/a' : f(c.sla_breaches, 0)])) + '</section>' +\n  '<section><h2>Human review</h2>' + table('Review decisions by reason held', ['Reason held', 'Decisions', 'Approved unchanged', 'Re-routed'], ((s.override_drift || {}).by_rule || []).map((r) => [R[r.rule] || r.rule, f(r.decisions, 0), f(r.approve_unchanged_rate_pct) + '%', f(r.override_rate_pct) + '%'])) + '<p>AI and reviewers agreed on the route ' + f((s.override_drift || {}).ai_route_agreement_pct) + '% of the time. Average wait for a decision: ' + f(sc.mean_approval_latency_min, 0) + ' minutes.</p></section>' +\n  '<section><h2>Branches</h2>' + table('Slowest branch and route combinations', ['Branch / route', 'Requests', 'Average time to resolve (min)', 'SLA breach rate'], (s.branch_ttr || []).slice(0, 8).map((r) => [r.branch + ' / ' + (R[r.route] || r.route), f(r.requests, 0), f(r.mean_ttr_min, 0), f(r.sla_breach_rate_pct) + '%'])) + '</section></div>' +\n  '<p class=\"note\">Hours saved assume ' + f((s.assumptions || {}).mins_saved_per_ticket, 0) + ' minutes of manual triage per automatically routed request at ' + cur + ' ' + f((s.assumptions || {}).hourly_admin_cost, 2) + ' an hour. Figures update each time you load the page.</p>';\nconst html = '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex, nofollow\"><title>Operations dashboard | ' + org + '</title><style>' +\n  '*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:17px;line-height:1.5;color:#0f172a;background:#f8fafc}header{background:' + P + ';color:#fff;padding:14px 16px}header p{margin:0 auto;max-width:1200px;font-weight:700}' +\n  'main{max-width:1200px;margin:0 auto;padding:20px 16px 48px}h1{font-size:26px;margin:12px 0 16px}h2{font-size:20px;margin:0 0 8px}.sr{position:absolute;left:-9999px}' +\n  '.filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.filters label{font-weight:700}select,button{font:inherit;padding:8px;border:2px solid #475569;border-radius:6px;background:#fff}button{background:' + A + ';color:#fff;border-color:' + A + ';font-weight:700;cursor:pointer}' +\n  '.tiles{list-style:none;padding:0;margin:0 0 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}.tile{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:12px;display:flex;flex-direction:column}.t{color:#334155;font-weight:700}.v{font-size:28px;font-weight:700}.s{color:#475569;font-size:15px}' +\n  '.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:16px}section{background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:14px;overflow-x:auto}' +\n  'figure{margin:0 0 12px}figcaption{font-weight:700;margin-bottom:6px}.bar{display:grid;grid-template-columns:130px 1fr 70px;gap:8px;align-items:center;margin:4px 0}.bt{background:#e2e8f0;height:16px;border-radius:4px}.bf{display:block;height:16px;background:' + A + ';border-radius:4px}.bv{text-align:right}' +\n  'table{border-collapse:collapse;width:100%;font-size:15px}caption{text-align:left;font-weight:700;padding:4px 0}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}thead th{background:#f1f5f9}.note{color:#475569;font-size:15px}:focus-visible{outline:3px solid #2563eb;outline-offset:3px}' +\n  '</style></head><body><header><p>' + org + '</p></header><main>' + body + '</main></body></html>';\nreturn { json: { html } };"
+      },
+      "notes": "Why Code: builds an escaped, accessible dashboard page (KPI tiles, CSS bar charts each backed by a data table, month and data selectors). No native node renders HTML from data."
+    },
+    {
+      "id": "b5422fbe-59ce-494e-ba37-b5031bb22e11",
+      "name": "Send dashboard",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              },
+              {
+                "name": "X-Robots-Tag",
+                "value": "noindex, nofollow"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "82cb8625-2f28-4692-a86d-fd3006246a9f",
+      "name": "Sticky Note 18e0de94",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        272,
+        192
+      ],
+      "parameters": {
+        "content": "## 08 Live dashboard\nGET /ops-dashboard behind Basic Auth (the admin credential). Month and data (live or demo) selectors.\nEverything comes from intake.report_snapshot, so the page and the monthly report always agree. Charts are decorative; each has a data table for screen readers.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Dashboard opened": {
+      "main": [
+        [
+          {
+            "node": "Load month snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load month snapshot": {
+      "main": [
+        [
+          {
+            "node": "Render dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render dashboard": {
+      "main": [
+        [
+          {
+            "node": "Send dashboard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "1d8ffa12-7fb0-4965-8524-3f0ed780d53f",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "mpUpbVciBKVKb9iM",
+  "description": "Basic-Auth protected live COO dashboard at /ops-dashboard: KPI tiles, routing, trend, channels, lost time, review and branch tables from the same DB snapshot as the monthly report.",
+  "tags": []
+}

@@ -1,0 +1,132 @@
+{
+  "name": "09 Error Handler",
+  "nodes": [
+    {
+      "id": "f2586e20-1e8b-4c01-a2c3-420afd61e35a",
+      "name": "A workflow failed",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "8ba551d6-756d-4a6f-95a3-46c7840367dd",
+      "name": "Classify without personal data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify((() => { const e = $json.execution || {}; const err = e.error || {}; const m = String(err.message || \"\") + \" \" + String(err.description || \"\"); const wf = ($json.workflow && $json.workflow.name) || \"Unknown workflow\"; const code = (wf.match(/^(\\d{2})\\b/) || [])[1] || null; const cls = /invalid x-api-key|invalid api key|authentication_error|credit balance/i.test(m) ? \"API_KEY_INVALID\" : /\\b(401|403)\\b|unauthori[sz]ed|forbidden/i.test(m) ? \"AUTH\" : /\\b429\\b|rate.?limit/i.test(m) ? \"RATE_LIMIT\" : /webhook.*tim(e|ed) ?out/i.test(m) ? \"WEBHOOK_TIMEOUT\" : /timeout|timed out|ETIMEDOUT/i.test(m) ? \"TIMEOUT\" : /ECONNREFUSED|connection terminated|too many clients|database system|could not connect/i.test(m) ? \"DB_UNAVAILABLE\" : /\\b5\\d\\d\\b/.test(m) ? \"UPSTREAM_5XX\" : /validation|invalid input|violates/i.test(m) ? \"VALIDATION\" : \"UNKNOWN\"; const LABEL = { API_KEY_INVALID: \"AI key or billing problem\", AUTH: \"Access denied by a connected app\", RATE_LIMIT: \"Too many requests to a connected app\", WEBHOOK_TIMEOUT: \"A webhook took too long\", TIMEOUT: \"A connected app took too long\", DB_UNAVAILABLE: \"Database unavailable\", UPSTREAM_5XX: \"A connected app had an outage\", VALIDATION: \"Data was rejected as invalid\", UNKNOWN: \"Unclassified error\" }; const nodeType = (err.node && err.node.type) || null; return { kind: \"error\", error: { workflow_code: code, node_type: nodeType, error_class: cls }, event_type: \"ERROR_ALERT\", is_test: false, origin_execution_id: \"\", reference: \"\", title: \"A workflow failed: \" + wf, summary: \"A step stopped with an error. Open the failed run in n8n to see what happened and retry it if needed.\", urgency: cls === \"API_KEY_INVALID\" || cls === \"DB_UNAVAILABLE\" ? \"CRITICAL\" : \"HIGH\", fields: [ { label: \"Workflow\", value: wf }, { label: \"Step\", value: e.lastNodeExecuted || (err.node && err.node.name) || \"Unknown\" }, { label: \"Error type\", value: LABEL[cls] }, { label: \"Started by\", value: e.mode || \"unknown\" } ], actions: (e.url && /^https:\\/\\//.test(e.url)) ? [ { label: \"Open the failed run in n8n\", url: e.url } ] : [] }; })()) }}"
+      }
+    },
+    {
+      "id": "1ea975c5-5613-47eb-a7e0-5f85c819f721",
+      "name": "Alert the admin (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "085712bf-34f9-4a6f-9059-42c904a9da92",
+      "name": "Error ping to agency (10)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        448,
+        192
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "LoYKQzBYRXEJfzxU"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "b586afc9-a55e-405e-8348-5735a9bfea44",
+      "name": "Sticky Note a813f3e1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        160,
+        192
+      ],
+      "parameters": {
+        "content": "## 09 Error handler\nSet as the error workflow on every client workflow (runs for production executions).\n1. Maps the error to a fixed category. The error message itself is never stored or sent, because it can contain request data.\n2. Sends an ERROR_ALERT card (email and Slack) through 05 with a link to the failed run.\n3. Sends a zero-PII error ping (workflow code, node type, error category) through 10.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "A workflow failed": {
+      "main": [
+        [
+          {
+            "node": "Classify without personal data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify without personal data": {
+      "main": [
+        [
+          {
+            "node": "Alert the admin (05)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Error ping to agency (10)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "versionId": "c6909ad8-174a-4ad8-b801-6c6f57a5054c",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "y4HI9edbFc3M6d7g",
+  "description": "Error workflow for all client workflows: classifies the failure without keeping the message, alerts the admin via 05 and sends a zero-PII error ping via 10.",
+  "tags": []
+}

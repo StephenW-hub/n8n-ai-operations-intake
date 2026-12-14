@@ -1,0 +1,538 @@
+{
+  "name": "04 Monthly COO Report",
+  "nodes": [
+    {
+      "id": "14209201-309d-4679-9538-844d9461818c",
+      "name": "Hourly on the 1st",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "5 * 1 * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "87014a87-19a0-45d9-80da-3b55cc8cae11",
+      "name": "Is it 08:00 locally and not sent?",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "with s as (select coalesce(intake.get_org_settings()->>'report_timezone', 'UTC') tz), m as (select (date_trunc('month', now() at time zone (select tz from s)) - interval '1 month')::date month from s) select extract(hour from now() at time zone (select tz from s))::int = 8 and not intake.report_already_sent((select month from m)) as due, (select month from m)::text as month, 'live' as scope, 'scheduled' as run_kind"
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "8ffd8454-7cb2-4050-9736-03bba3158aab",
+      "name": "Due now?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.due }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "2b745962-370d-4b3b-8933-7a6d3f4deb0c",
+      "name": "Load month snapshot",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        672,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.report_snapshot($1::date, $2::text) as snap, intake.get_org_branding() as brand, intake.get_org_settings() as s, intake.get_active_prompts()->'consultant' as prompt, $1::text as month, $2::text as scope, $3::text as run_kind",
+        "options": {
+          "queryReplacement": "={{ [ $json.month, $json.scope, $json.run_kind ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ccd44718-4397-4e60-89a2-949114453dfa",
+      "name": "Run now (demo data)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        224,
+        192
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "350e6499-d36e-42fb-a11b-83457cc17417",
+      "name": "Demo report for last month",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        448,
+        192
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ month: $now.minus({ months: 1 }).startOf(\"month\").toISODate(), scope: \"demo\", run_kind: \"manual\" }) }}"
+      }
+    },
+    {
+      "id": "40aff323-c1d5-43b2-b728-0e0d71f4dd36",
+      "name": "Build briefing request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ request_body: { model: \"claude-sonnet-5-5\", max_tokens: 6000, system: $json.prompt.body, messages: [ { role: \"user\", content: \"Monthly snapshot (JSON, aggregates only):\\n\" + JSON.stringify(Object.fromEntries(Object.entries($json.snap).filter(([k]) => k !== \"heatmap\" && k !== \"heatmap_total\"))) } ], output_config: { format: { type: \"json_schema\", schema: { type: \"object\", additionalProperties: false, required: [\"roi_headline\", \"bleed_diagnostics\", \"rule_calibration\"], properties: { roi_headline: { type: \"string\" }, bleed_diagnostics: { type: \"array\", items: { type: \"object\", additionalProperties: false, required: [\"finding\", \"evidence_metric\", \"root_cause\", \"prescriptive_fix\", \"projected_monthly_hours_gain\", \"projected_sla_gain_pct\"], properties: { finding: { type: \"string\" }, evidence_metric: { type: \"string\" }, root_cause: { type: \"string\" }, prescriptive_fix: { type: \"string\" }, projected_monthly_hours_gain: { type: \"number\" }, projected_sla_gain_pct: { type: \"number\" } } } }, rule_calibration: { type: \"object\", additionalProperties: false, required: [\"rule\", \"current_value\", \"proposed_value\", \"override_evidence\", \"expected_effect\", \"risk\"], properties: { rule: { type: \"string\" }, current_value: { type: \"string\" }, proposed_value: { type: \"string\" }, override_evidence: { type: \"string\" }, expected_effect: { type: \"string\" }, risk: { type: \"string\" } } } } } } } } }) }}"
+      }
+    },
+    {
+      "id": "2ccf93b2-95b3-4f2f-9484-18540f3660de",
+      "name": "Write briefing (Claude)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        96
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2026-10-21"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request_body) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "SHySxy4xkgy5bfqP",
+          "name": "Anthropic - Ops Intake"
+        }
+      },
+      "notes": "Why HTTP: uses Claude structured output (output_config json_schema) and the anthropic-version header, which the native Anthropic node does not expose.",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "11f19b6c-5f52-4ead-aa5f-0d85551af6d0",
+      "name": "Check numbers and build report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        96
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const base = $('Load month snapshot').first().json;\nconst snap = base.snap || {};\nconst sc = snap.scorecards || {};\nconst b = base.brand || {};\nconst esc = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst hex = (v, f) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : f);\nconst primary = hex(b.primary_hex, '#0f172a');\nconst accent = hex(b.accent_hex, '#047857');\nconst org = esc(b.org_name || 'Operations');\nconst cur = snap.currency_code || 'USD';\nconst monthLabel = DateTime.fromISO(base.month).toFormat('LLLL yyyy');\nconst fmt = (n, d) => (n == null || isNaN(Number(n))) ? 'n/a' : Number(n).toLocaleString('en-US', { maximumFractionDigits: d == null ? 1 : d });\n\n// 1. Parse the AI answer, if any.\nconst item = $input.first().json;\nlet ai = null; let status = 'unavailable'; let reason = 'The AI service was unavailable';\nconst text = (item.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');\nif (text) { try { ai = JSON.parse(text); status = 'ok'; } catch (e) { ai = null; reason = 'The AI answer could not be read'; } }\n\n// 2. Sanity check: numbers must come from the snapshot.\nif (ai) {\n  const known = new Set();\n  JSON.stringify(snap).replace(/-?\\d+(?:\\.\\d+)?/g, (m) => { const v = Number(m); known.add(String(v)); known.add(String(Math.round(v))); known.add(v.toFixed(1)); return m; });\n  const nums = (s) => (String(s || '').match(/-?\\d[\\d,]*(?:\\.\\d+)?/g) || []).map((m) => Number(m.replace(/,/g, '')));\n  const allowed = (v) => known.has(String(v)) || known.has(String(Math.round(v))) || known.has(v.toFixed(1)) || (v >= 1 && v <= 12) || (v >= 2000 && v <= 2100);\n  const claims = [ai.roi_headline].concat((ai.bleed_diagnostics || []).map((d) => d.finding + ' ' + d.evidence_metric));\n  const bad = claims.flatMap(nums).filter((v) => !allowed(v));\n  const maxLost = Math.max(0, ...(snap.bleed_candidates || []).map((c) => Number(c.hours_lost) || 0));\n  const diags = ai.bleed_diagnostics || [];\n  if (diags.length !== 3) { status = 'failed_sanity_check'; reason = 'The AI did not return exactly three diagnostics'; }\n  else if (bad.length) { status = 'failed_sanity_check'; reason = 'The AI used numbers that are not in the data (' + bad.slice(0, 3).join(', ') + ')'; }\n  else if (diags.some((d) => Number(d.projected_monthly_hours_gain) > maxLost)) { status = 'failed_sanity_check'; reason = 'A projected gain was larger than the hours lost'; }\n  if (status !== 'ok') ai = null;\n}\n\n// 3. Build the report (AI narrative when it passed, figures only otherwise).\nconst headline = ai ? ai.roi_headline : (fmt(sc.total_requests, 0) + ' requests handled; ' + fmt(sc.admin_hours_saved) + ' admin hours saved (worth ' + cur + ' ' + fmt(sc.labor_value_local, 0) + '); SLA compliance ' + fmt(sc.sla_compliance_pct) + '%; AI cost ' + cur + ' ' + fmt(sc.ai_cost_local, 2) + '.');\nconst td = (v) => '<td style=\"padding:8px;border:1px solid #cbd5e1\">' + v + '</td>';\nconst th = (v) => '<th scope=\"row\" style=\"padding:8px;border:1px solid #cbd5e1;text-align:left;background:#f1f5f9\">' + esc(v) + '</th>';\nconst thc = (v) => '<th scope=\"col\" style=\"padding:8px;border:1px solid #cbd5e1;text-align:left;background:#f1f5f9\">' + esc(v) + '</th>';\nconst table = (cap, head, rows) => '<table style=\"border-collapse:collapse;width:100%;margin:8px 0 20px;font-size:15px\"><caption style=\"text-align:left;font-weight:700;padding:4px 0\">' + esc(cap) + '</caption>' + (head ? '<thead><tr>' + head.map(thc).join('') + '</tr></thead>' : '') + '<tbody>' + rows.join('') + '</tbody></table>';\nconst kpis = table('Scorecard', null, [\n  ['Requests', fmt(sc.total_requests, 0) + ' (' + (sc.mom_delta_pct >= 0 ? '+' : '') + fmt(sc.mom_delta_pct) + '% vs last month)'],\n  ['Routed automatically', fmt(sc.auto_routed, 0)], ['Held for human review', fmt(sc.human_review, 0)],\n  ['SLA compliance', fmt(sc.sla_compliance_pct) + '%'], ['Admin hours saved', fmt(sc.admin_hours_saved)],\n  ['Labour value avoided', cur + ' ' + fmt(sc.labor_value_local, 0)], ['AI cost', cur + ' ' + fmt(sc.ai_cost_local, 2)],\n  ['ROI multiple', fmt(sc.roi_multiple) + 'x'], ['Sensitive-data catches', fmt(sc.sensitive_catches, 0)], ['Injection attempts blocked', fmt(sc.injection_blocks, 0)]\n].map((r) => '<tr>' + th(r[0]) + td(esc(r[1])) + '</tr>'));\nconst diagRows = ai\n  ? ai.bleed_diagnostics.map((d, i) => '<li style=\"margin:0 0 14px\"><strong>' + esc(d.finding) + '</strong><br>Evidence: ' + esc(d.evidence_metric) + '<br>Root cause: ' + esc(d.root_cause) + '<br>Fix: ' + esc(d.prescriptive_fix) + '<br>Projected gain: ' + fmt(d.projected_monthly_hours_gain) + ' hours a month, ' + fmt(d.projected_sla_gain_pct) + ' SLA points</li>').join('')\n  : (snap.bleed_candidates || []).slice(0, 3).map((c) => '<li style=\"margin:0 0 10px\"><strong>' + esc(c.key) + '</strong>: ' + fmt(c.hours_lost) + ' hours lost' + (c.sla_breaches != null ? ', ' + fmt(c.sla_breaches, 0) + ' SLA breaches' : '') + (c.p95_ttr_min != null ? ', 95th percentile time to resolve ' + fmt(c.p95_ttr_min, 0) + ' min' : '') + (c.held != null ? ', ' + fmt(c.held, 0) + ' held, ' + fmt(c.approved_unchanged, 0) + ' approved unchanged' : '') + '</li>').join('');\nconst cal = ai ? ai.rule_calibration : null;\nconst calHtml = cal ? table('Proposed rule change (needs your sign-off; nothing changes automatically)', null, [['Rule', cal.rule], ['Now', cal.current_value], ['Proposed', cal.proposed_value], ['Evidence', cal.override_evidence], ['Expected effect', cal.expected_effect], ['Risk', cal.risk]].map((r) => '<tr>' + th(r[0]) + td(esc(r[1])) + '</tr>')) : '';\nconst routing = table('Where requests went', ['Route', 'Requests', 'SLA breaches'], (snap.routing || []).map((r) => '<tr>' + td(esc(({ INCIDENT_DESK: 'Incident desk', OPERATIONS_QUEUE: 'Operations queue', HUMAN_REVIEW: 'Human review' })[r.route] || r.route)) + td(fmt(r.requests, 0)) + td(fmt(r.sla_breaches, 0)) + '</tr>'));\nconst trend = table('Three-month trend', ['Month', 'Requests', 'SLA compliance', 'Hours saved', 'ROI'], (snap.trend || []).map((t) => '<tr>' + td(esc(DateTime.fromISO(t.period_month).toFormat('LLL yyyy'))) + td(fmt(t.total_requests, 0)) + td(fmt(t.sla_compliance_pct) + '%') + td(fmt(t.admin_hours_saved)) + td(fmt(t.roi_multiple) + 'x') + '</tr>'));\nconst note = status === 'ok' ? '' : '<p style=\"border-left:6px solid #b45309;padding:8px 12px;background:#fffbeb\">This month shows figures only. ' + esc(reason) + ', so the written analysis was left out rather than risk wrong numbers.</p>';\nconst demo = base.scope === 'demo' ? '<p style=\"border-left:6px solid ' + accent + ';padding:8px 12px;background:#f0fdf4\">Demo report built from sample data.</p>' : '';\nconst html = '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>' + org + ' operations briefing, ' + esc(monthLabel) + '</title></head><body style=\"margin:0;background:#f8fafc;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.5;color:#0f172a\">' +\n  '<div role=\"article\" aria-label=\"Operations briefing\" style=\"max-width:720px;margin:0 auto;background:#ffffff\">' +\n  '<header style=\"background:' + primary + ';color:#ffffff;padding:16px 20px\">' + (b.logo_url ? '<img src=\"' + esc(b.logo_url) + '\" alt=\"' + org + ' logo\" height=\"32\" style=\"vertical-align:middle;margin-right:8px\">' : '') + '<span style=\"font-size:18px;font-weight:700\">' + org + '</span></header>' +\n  '<main style=\"padding:20px\"><h1 style=\"font-size:24px;margin:0 0 4px\">Operations briefing: ' + esc(monthLabel) + '</h1>' + demo + note +\n  '<p style=\"font-size:18px;font-weight:700;margin:12px 0 20px\">' + esc(headline) + '</p>' + kpis +\n  '<h2 style=\"font-size:20px\">' + (ai ? 'Three places time is being lost' : 'Biggest sources of lost time') + '</h2><ol style=\"padding-left:22px\">' + (diagRows || '<li>No losses were recorded this month.</li>') + '</ol>' +\n  calHtml + routing + trend +\n  '<p style=\"color:#475569;font-size:14px\">How the numbers are calculated: hours saved = requests routed automatically x ' + fmt((snap.assumptions || {}).mins_saved_per_ticket, 0) + ' minutes; labour value = hours x ' + cur + ' ' + fmt((snap.assumptions || {}).hourly_admin_cost, 2) + ' an hour. These are your configured assumptions.</p>' +\n  '</main><footer style=\"padding:12px 20px;color:#475569;font-size:14px;border-top:1px solid #e2e8f0\">Sent by the ' + org + ' operations intake system. The AI saw totals only, never individual requests.</footer></div></body></html>';\nconst p = base.prices || {};\nconst u = item.usage || {};\nreturn [{ json: {\n  archive: { period_start: base.month, period_end: DateTime.fromISO(base.month).plus({ months: 1 }).toISODate(), origin_execution_id: String($execution.id), run_kind: base.run_kind, data_scope: base.scope, snapshot: snap, synthesis: ai, synthesis_status: status, roi_headline: headline, bleed_diagnostics: ai ? ai.bleed_diagnostics : null, rule_calibration: cal, ai_model: status === 'ok' ? 'claude-sonnet-5-5' : null, html: html, org_snapshot: base.s },\n  subject: '[' + (b.org_name || 'Operations') + '] Operations briefing: ' + monthLabel + (base.scope === 'demo' ? ' (demo data)' : ''),\n  html: html, org_name: b.org_name || 'Operations', scope: base.scope, run_kind: base.run_kind, status: status, input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0\n} }];"
+      },
+      "notes": "Why Code: the sanity check (every number in the AI headline and findings must exist in the snapshot, hours gains capped by hours lost) plus the escaped, accessible HTML report with a figures-only fallback. No native node does either."
+    },
+    {
+      "id": "0f7b71e9-f0e8-417e-bbc2-4646861dc842",
+      "name": "Archive report",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        1568,
+        96
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.report_archive($1::jsonb) as a, (select coalesce(jsonb_agg(r->>'target'), '[]'::jsonb) from jsonb_array_elements(intake.get_routes('COO_REPORT')) r where r->>'channel' = 'gmail') as recipients",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.archive) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "f7d96325-2464-4a07-b20d-1f19cc816822",
+      "name": "Newly archived?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.a.result === \"archived\" && $json.recipients.length > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "9e47c95c-174f-49d6-8447-ff0a2ef22ac8",
+      "name": "Email the COO",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2016,
+        96
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $json.recipients.join(\",\") }}",
+        "subject": "={{ $(\"Check numbers and build report\").first().json.subject }}",
+        "emailType": "html",
+        "message": "={{ $(\"Check numbers and build report\").first().json.html }}",
+        "options": {
+          "appendAttribution": false,
+          "senderName": "={{ $(\"Check numbers and build report\").first().json.org_name }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "v2SHZnXyiYzBAgDp",
+          "name": "Gmail - Ops Intake"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "webhookId": "290d9f6c-fe25-44da-92bd-5e0f1c7cb043"
+    },
+    {
+      "id": "5f150cf3-4405-4f3e-8bf8-1887eaa9ce54",
+      "name": "Scheduled live report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2240,
+        96
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Check numbers and build report\").first().json.run_kind }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "scheduled"
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "73522ee1-a314-4021-80de-ff7c15fb0772",
+      "name": "Pulse request",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2464,
+        96
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "{ \"kind\": \"monthly_pulse\" }"
+      }
+    },
+    {
+      "id": "2791e3e8-6fdc-448a-ac83-e45dc3e2bfbb",
+      "name": "Monthly pulse (10)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2688,
+        96
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "LoYKQzBYRXEJfzxU"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "829859f0-68e8-4bd9-8d2c-e383c9e8577a",
+      "name": "Sticky Note 30148b51",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1280,
+        192
+      ],
+      "parameters": {
+        "content": "## 04 Monthly COO report\nRuns hourly on the 1st and sends at 08:00 in the organisation time zone, once per month (the archive refuses a second scheduled report).\nThe database builds the snapshot (aggregates only). Claude Sonnet writes the ROI headline, three bleed diagnostics and one rule proposal.\nA deterministic check rejects any number that is not in the snapshot; if it fails or the AI is unavailable, a figures-only report is sent instead.\nArchived with the org settings snapshot, emailed to the COO route, and a zero-PII monthly pulse goes to telemetry (10).",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Hourly on the 1st": {
+      "main": [
+        [
+          {
+            "node": "Is it 08:00 locally and not sent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is it 08:00 locally and not sent?": {
+      "main": [
+        [
+          {
+            "node": "Due now?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Due now?": {
+      "main": [
+        [
+          {
+            "node": "Load month snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load month snapshot": {
+      "main": [
+        [
+          {
+            "node": "Build briefing request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (demo data)": {
+      "main": [
+        [
+          {
+            "node": "Demo report for last month",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo report for last month": {
+      "main": [
+        [
+          {
+            "node": "Load month snapshot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build briefing request": {
+      "main": [
+        [
+          {
+            "node": "Write briefing (Claude)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write briefing (Claude)": {
+      "main": [
+        [
+          {
+            "node": "Check numbers and build report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check numbers and build report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check numbers and build report": {
+      "main": [
+        [
+          {
+            "node": "Archive report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Archive report": {
+      "main": [
+        [
+          {
+            "node": "Newly archived?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Newly archived?": {
+      "main": [
+        [
+          {
+            "node": "Email the COO",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email the COO": {
+      "main": [
+        [
+          {
+            "node": "Scheduled live report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduled live report?": {
+      "main": [
+        [
+          {
+            "node": "Pulse request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pulse request": {
+      "main": [
+        [
+          {
+            "node": "Monthly pulse (10)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g",
+    "timezone": "Africa/Nairobi"
+  },
+  "versionId": "fbfd4bfc-b93c-4cd5-ac48-ba415a76b269",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "Eafs8SQQZKfOEU8O",
+  "description": "Monthly COO/CFO briefing: DB snapshot (aggregates only), Claude Sonnet narrative with a deterministic number check, figures-only fallback, archive, email to the COO route, and a zero-PII monthly pulse.",
+  "tags": []
+}

@@ -13,3 +13,9 @@
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Private conversation exports
+conversation-history/
+
+# graphify output (rebuild with: graphify update .)
+graphify-out/

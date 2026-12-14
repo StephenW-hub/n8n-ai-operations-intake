@@ -1,0 +1,1023 @@
+{
+  "name": "11 Config Patch Receiver",
+  "nodes": [
+    {
+      "id": "d3f4e3a5-1d63-4cc2-84bb-8421bbb4eebc",
+      "name": "Signed patch received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        288
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "apply-config-patch",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "b32bff03-29f2-48fd-9ea5-3ab9bf43987d"
+    },
+    {
+      "id": "cac72471-5bd1-419c-b353-9df49bc2d5e9",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        224,
+        288
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.verify_patch($1::text, $2::text, $3::text, $4::text) as v",
+        "options": {
+          "queryReplacement": "={{ [ typeof $json.body.payload === \"string\" ? $json.body.payload.slice(0, 60000) : \"\", String($json.headers[\"x-timestamp\"] || \"\"), String($json.headers[\"x-nonce\"] || \"\").slice(0, 128), String($json.headers[\"x-signature\"] || \"\").slice(0, 128) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "8dc6fc00-b0e6-43a4-a895-0f735d574492",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        448,
+        288
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.v.ok }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "70e6a06a-ef05-4e89-af48-1fecbcceb2ff",
+      "name": "Check allow-list and stage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        672,
+        192
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.patch_receive($1::jsonb) as r, $2::text as patch_id, coalesce(intake.get_org_settings()->>'n8n_webhook_base', 'https://swaiganjo.app.n8n.cloud/webhook') as base",
+        "options": {
+          "queryReplacement": "={{ [ JSON.stringify($json.v.patch), String($json.v.patch.patch_id || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "1ad870b6-bec4-425d-a4d7-51f7a83c174b",
+      "name": "Acknowledge (202)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        192
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: $json.r.ok, result: $json.r.result, patch_id: $json.patch_id, reason: $json.r.reason || null }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      }
+    },
+    {
+      "id": "14f2bcfc-682b-440a-a87e-825d0717674f",
+      "name": "What happens next?",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1120,
+        176
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "outputKey": "ask client",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.r.result }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "pending_client"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "applied",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.r.result }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "startsWith"
+                    },
+                    "rightValue": "applied"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "rejected",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.r.result }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "rejected"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      }
+    },
+    {
+      "id": "a0fdc8bc-5475-4197-904c-72b578f53e5c",
+      "name": "Approval request card",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1344,
+        0
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ event_type: \"PATCH_APPROVAL_REQUEST\", is_test: false, origin_execution_id: \"\", reference: \"\", title: \"A configuration change needs your approval\", summary: \"Your service provider proposed a change to your routing rules or AI prompts. Nothing changes until you approve it. Open the page to see exactly what would change.\", urgency: \"MEDIUM\", fields: [ { label: \"Change ID\", value: $json.patch_id }, { label: \"Keeps governance as strict or stricter\", value: $json.r.governance_safe ? \"Yes\" : \"No: please read carefully\" }, { label: \"Link expires\", value: \"In 7 days\" } ], actions: [ { label: \"Review the proposed change\", url: $json.base + \"/patch-review?patch=\" + encodeURIComponent($json.patch_id) + \"&token=\" + $json.r.approval_token } ] }) }}"
+      }
+    },
+    {
+      "id": "61239148-7470-4325-b02a-e485393fb7fc",
+      "name": "Ask the client admin (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1568,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "a97195bf-44ec-411b-a98f-ad901fa9d1b9",
+      "name": "Applied patch",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1344,
+        192
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ patch_id: $json.patch_id, run_gate: $json.r.run_gate === true }) }}"
+      }
+    },
+    {
+      "id": "84074442-8b86-433e-805b-234a2928b4c6",
+      "name": "Rejected patch",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2016,
+        480
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify({ patch_id: $json.patch_id }) }}"
+      }
+    },
+    {
+      "id": "71234d07-c325-416b-a535-42f822a88d49",
+      "name": "Build signed result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2240,
+        272
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.patch_result_build(($1::text)::uuid) as t",
+        "options": {
+          "queryReplacement": "={{ [ $json.patch_id ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "f9a2679e-37db-432c-91f8-8ea2ed63edc9",
+      "name": "Refuse (401)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        672,
+        384
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, reason: $json.v.reason }) }}",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "f0c5c56f-10f6-414b-9521-bb369181ebcb",
+      "name": "Approval page link",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        576
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "patch-review",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "3b602f94-f3f2-4747-8c59-81562b20aac9"
+    },
+    {
+      "id": "3642aeb0-88ce-4b70-96b1-1aceab1aa6d0",
+      "name": "Load proposed change",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        576
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'preview' as page, intake.patch_preview(($1::text)::uuid, $2::text) as r, $1::text as patch_id, $2::text as token, intake.get_org_branding() as brand",
+        "options": {
+          "queryReplacement": "={{ [ /^[0-9a-f-]{36}$/i.test(String($json.query.patch || \"\")) ? $json.query.patch : \"00000000-0000-0000-0000-000000000000\", String($json.query.token || \"\") ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "ca7f7d20-5909-4079-bae3-d1671db9e817",
+      "name": "Render approval page",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        672,
+        672
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const j = $json;\nconst r = j.r || {};\nconst b = j.brand || {};\nconst esc = (s) => String(s == null ? '' : s).replace(/[&<>\"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '\"': '&quot;', \"'\": '&#39;' }[c]));\nconst hex = (v, f) => (/^#[0-9a-fA-F]{6}$/.test(v || '') ? v : f);\nconst primary = hex(b.primary_hex, '#0f172a');\nconst accent = hex(b.accent_hex, '#047857');\nconst org = esc(b.org_name || 'Operations');\nconst NAMES = { confidence_threshold: 'AI confidence needed to skip human review', incident_sla_mins: 'Incident response time (minutes)', ops_sla_mins: 'Operations queue response time (minutes)', review_sla_mins: 'Review response time (minutes)', critical_review_sla_mins: 'Critical review response time (minutes)', mins_saved_per_ticket: 'Minutes saved per request (for reporting)' };\nconst PROMPTS = { classifier: 'How the AI reads requests', review_brief: 'How the AI writes reviewer briefs', consultant: 'How the AI writes the monthly report' };\nlet code = 200;\nfunction shell(title, body) {\n  return '<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta name=\"robots\" content=\"noindex, nofollow\"><title>' + esc(title) + ' | ' + org + '</title><style>' +\n    '*{box-sizing:border-box}body{margin:0;font-family:Arial,Helvetica,sans-serif;font-size:18px;line-height:1.5;color:#0f172a;background:#f8fafc}' +\n    'header{background:' + primary + ';color:#fff;padding:16px}header p{max-width:760px;margin:0 auto;font-weight:700}main{max-width:760px;margin:0 auto;padding:24px 16px 48px}' +\n    'h1{font-size:28px;line-height:1.25;margin:0 0 16px}h2{font-size:22px;margin:28px 0 8px}table{border-collapse:collapse;width:100%;background:#fff}caption{text-align:left;font-weight:700;padding:8px 0}' +\n    'th,td{border:1px solid #cbd5e1;padding:10px;text-align:left;vertical-align:top}th{background:#f1f5f9}.alert{border-left:6px solid ' + accent + ';background:#fff;padding:12px 16px;margin:16px 0}.alert.warn{border-color:#b45309}' +\n    'fieldset{border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;margin:16px 0}legend{font-weight:700}.opt{display:flex;gap:10px;align-items:flex-start;padding:6px 0}.opt input{width:24px;height:24px;flex:none}' +\n    'label{display:block;font-weight:700;margin:16px 0 4px}input[type=email]{width:100%;font:inherit;padding:10px;border:2px solid #475569;border-radius:6px}' +\n    'button{margin-top:20px;font:inherit;font-weight:700;background:' + accent + ';color:#fff;border:0;border-radius:6px;padding:12px 20px;min-height:48px;cursor:pointer}:focus-visible{outline:3px solid #2563eb;outline-offset:3px}' +\n    '</style></head><body><header><p>' + org + '</p></header><main>' + body + '</main></body></html>';\n}\nfunction msg(title, text, warn, status) { code = status || 200; return shell(title, '<h1>' + esc(title) + '</h1><div class=\"alert' + (warn ? ' warn' : '') + '\" role=\"' + (warn ? 'alert' : 'status') + '\"><p>' + esc(text) + '</p></div>'); }\nlet html;\nif (j.page === 'preview') {\n  if (!r.ok) html = msg('This link does not work', 'The link is incomplete or has been replaced. Use the most recent approval email.', true, 404);\n  else if (r.status !== 'PENDING_CLIENT') html = msg('Already handled', 'This change was already handled. Its status is: ' + String(r.status).replace(/_/g, ' ').toLowerCase() + '.', false, 409);\n  else {\n    const rows = Object.keys(r.settings || {}).map((k) => '<tr><th scope=\"row\">' + esc(NAMES[k] || k) + '</th><td>' + esc((r.current || {})[k]) + '</td><td><strong>' + esc(r.settings[k]) + '</strong></td></tr>').join('');\n    const prompts = (r.prompt_keys || []).map((k) => '<li>' + esc(PROMPTS[k] || k) + '</li>').join('');\n    html = shell('Approve a configuration change',\n      '<h1>Approve a configuration change?</h1>' +\n      (r.reason ? '<div class=\"alert\"><p><strong>Why:</strong> ' + esc(r.reason) + '</p></div>' : '') +\n      (rows ? '<table><caption>Settings that would change</caption><thead><tr><th scope=\"col\">Setting</th><th scope=\"col\">Now</th><th scope=\"col\">Proposed</th></tr></thead><tbody>' + rows + '</tbody></table>' : '') +\n      (prompts ? '<h2>AI instructions that would change</h2><ul>' + prompts + '</ul><p>After a change to AI instructions, the six test cases run automatically. If any fail, the change is undone.</p>' : '') +\n      '<form method=\"post\" action=\"patch-decide\"><input type=\"hidden\" name=\"patch\" value=\"' + esc(j.patch_id) + '\"><input type=\"hidden\" name=\"token\" value=\"' + esc(j.token) + '\">' +\n      '<fieldset><legend>Your decision</legend>' +\n      '<div class=\"opt\"><input type=\"radio\" id=\"p-yes\" name=\"decision\" value=\"APPROVE\" required><label for=\"p-yes\" style=\"margin:0\">Approve and apply the change</label></div>' +\n      '<div class=\"opt\"><input type=\"radio\" id=\"p-no\" name=\"decision\" value=\"DECLINE\"><label for=\"p-no\" style=\"margin:0\">Decline: keep everything as it is</label></div></fieldset>' +\n      '<label for=\"actor\">Your work email</label><input type=\"email\" id=\"actor\" name=\"actor\" required autocomplete=\"email\">' +\n      '<button type=\"submit\">Submit decision</button></form>');\n  }\n} else {\n  const R = { applied: ['Change applied', 'The change is live and recorded in the configuration history.'], applied_pending_gate: ['Change applied, now testing', 'The six test cases are running. If any fail, the change is undone automatically and you will be told.'], declined: ['Change declined', 'Nothing was changed.'] };\n  const F = { invalid_link: ['This link does not work', 'Use the most recent approval email.', 404], already_decided: ['Already handled', 'This change was already handled, so nothing was changed.', 409], expired: ['This link has expired', 'Approval links last 7 days. The change was declined automatically.', 410], invalid_decision: ['Please choose a decision', 'Go back and choose Approve or Decline.', 422], rejected: ['The change could not be applied', 'It did not pass the safety checks, so nothing was changed.', 422] };\n  if (r.ok && R[r.result]) html = msg(R[r.result][0], R[r.result][1]);\n  else { const f = F[r.result] || ['Something went wrong', 'Please try again in a few minutes.', 500]; html = msg(f[0], f[1], true, f[2]); }\n}\nreturn { json: { page: j.page, patch_id: j.patch_id, r: r, html: html, code: code } };"
+      },
+      "notes": "Why Code: escaped, accessible (WCAG 2.2 AA) HTML for the approval page and its outcomes, including a current-vs-proposed table; templating with escaping has no native node."
+    },
+    {
+      "id": "f2aa6dd1-06af-40d3-baaf-afc2b54d5f72",
+      "name": "Approval decision submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        224,
+        768
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "patch-decide",
+        "responseMode": "responseNode",
+        "options": {
+          "ignoreBots": true
+        }
+      },
+      "webhookId": "db8bdb14-3e45-4bcd-b636-fc774d98f530"
+    },
+    {
+      "id": "2f41f3aa-2cb7-4c1a-98dc-274e7dc54020",
+      "name": "Record client decision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        448,
+        768
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select 'decide' as page, intake.patch_decide(($1::text)::uuid, $2::text, $3::text, nullif(trim($4::text), '')) as r, $1::text as patch_id, intake.get_org_branding() as brand",
+        "options": {
+          "queryReplacement": "={{ [ /^[0-9a-f-]{36}$/i.test(String($json.body.patch || \"\")) ? $json.body.patch : \"00000000-0000-0000-0000-000000000000\", String($json.body.token || \"\"), String($json.body.decision || \"\"), String($json.body.actor || \"\").slice(0, 254) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "b5b0bb0a-324c-41f4-8717-4e353b88af4d",
+      "name": "Send page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        672
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ $json.html }}",
+        "options": {
+          "responseCode": "={{ $json.code }}",
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              },
+              {
+                "name": "Cache-Control",
+                "value": "no-store"
+              },
+              {
+                "name": "Referrer-Policy",
+                "value": "no-referrer"
+              },
+              {
+                "name": "X-Robots-Tag",
+                "value": "noindex, nofollow"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "b86716ab-8a2e-4f5b-a8bf-e0d128b7daf9",
+      "name": "Client approved and applied?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1120,
+        672
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.page === \"decide\" && $json.r.ok === true && [\"applied\", \"applied_pending_gate\", \"declined\"].includes($json.r.result) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "68f12ba9-1ff8-445b-b149-fcb0f2ccfa24",
+      "name": "Run the six-case test?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1568,
+        192
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.run_gate }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "b3d78835-5cf3-4d04-9802-d19539c89ed8",
+      "name": "Six-case acceptance gate",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1792,
+        128
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "L09isnp9bAMCdVi5"
+        },
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "0a9896d9-2b20-4d64-82ba-a4b605f702d9",
+      "name": "Keep or roll back",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2016,
+        128
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.patch_record_gate(($1::text)::uuid, $2::boolean, $3::integer, $4::integer) as g, $1::text as patch_id",
+        "options": {
+          "queryReplacement": "={{ [ $(\"Applied patch\").first().json.patch_id, $json.passed === true, Number.isInteger($json.cases_passed) ? $json.cases_passed : 0, Number.isInteger($json.cases_total) ? $json.cases_total : 6 ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "1a197e5d-f9a2-413e-abf6-b3e31f2bd47f",
+      "name": "Outcome card",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2464,
+        272
+      ],
+      "parameters": {
+        "mode": "raw",
+        "jsonOutput": "={{ JSON.stringify((() => { let s = \"UNKNOWN\"; try { s = JSON.parse($json.t.body || \"{}\").status || s; } catch (e) {} const T = { APPLIED: \"Configuration change applied\", ROLLED_BACK: \"Configuration change undone: tests failed\", DECLINED: \"Configuration change declined\", REJECTED: \"Configuration change refused by safety checks\" }; return { event_type: \"PATCH_APPLIED\", is_test: false, origin_execution_id: \"\", reference: \"\", title: T[s] || \"Configuration change update\", summary: s === \"ROLLED_BACK\" ? \"The change was applied, the six test cases failed, and the previous settings and AI instructions were restored automatically.\" : \"The outcome is recorded in the configuration history.\", urgency: s === \"ROLLED_BACK\" ? \"HIGH\" : \"LOW\", fields: [ { label: \"Outcome\", value: s.replace(/_/g, \" \").toLowerCase() } ], actions: [], send: $json.t.send === true }; })()) }}"
+      }
+    },
+    {
+      "id": "2546c8f6-442b-4d01-885a-d4038dddbe76",
+      "name": "Tell the client admin (05)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        2688,
+        272
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "4biuTICFxf322KWJ"
+        },
+        "mode": "each",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "db88a2f3-f9aa-4a80-8a76-695359531a47",
+      "name": "Linked to agency?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        464
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $(\"Build signed result\").item.json.t.send }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      }
+    },
+    {
+      "id": "012e5152-febf-4157-8a4f-92d01d994b74",
+      "name": "Send result to agency",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2688,
+        464
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Build signed result\").item.json.t.endpoint }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Client-Id",
+              "value": "={{ $(\"Build signed result\").item.json.t.client_id }}"
+            },
+            {
+              "name": "X-Timestamp",
+              "value": "={{ $(\"Build signed result\").item.json.t.timestamp }}"
+            },
+            {
+              "name": "X-Signature",
+              "value": "={{ $(\"Build signed result\").item.json.t.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $(\"Build signed result\").item.json.t.body }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "notes": "Why HTTP: posts the exact signed result body (byte-for-byte, so the HMAC verifies) to the agency endpoint; no native node exists for it.",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "7edd61e8-d680-4126-ba64-a5c8943733cb",
+      "name": "Mark result sent",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2912,
+        432
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.telemetry_mark(($1::text)::bigint, true) as r",
+        "options": {
+          "queryReplacement": "={{ [ String($(\"Build signed result\").item.json.t.outbox_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "7a87477c-e352-4fa9-96ac-c88907b47a71",
+      "name": "Mark result failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        2912,
+        624
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select intake.telemetry_mark(($1::text)::bigint, false, 'UNKNOWN') as r",
+        "options": {
+          "queryReplacement": "={{ [ String($(\"Build signed result\").item.json.t.outbox_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "CDBDfB9A8DXzIHWq",
+          "name": "Supabase - Ops Intake"
+        }
+      }
+    },
+    {
+      "id": "dc5bffae-dce5-4372-bba7-2e048e047771",
+      "name": "Sticky Note f64c0019",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1392,
+        768
+      ],
+      "parameters": {
+        "content": "## 11 Config patch receiver\nPOST /apply-config-patch with body {\"payload\": \"<patch JSON as a string>\"} and headers X-Timestamp, X-Nonce, X-Signature = HMAC(ts.nonce.payload) with the patch key in Supabase Vault.\nThe database checks signature, freshness (5 min), replay (nonce), client id, the patching mode and a strict allow-list (SLA minutes, confidence threshold, minutes saved, AI prompts; never SQL, code, secrets, recipients or routes).\nDefault mode: the client admin approves on a token-gated page. Prompt or threshold changes then run the six-case test; a failure rolls everything back. The outcome goes back to the agency signed and data-free.",
+        "color": 4
+      }
+    }
+  ],
+  "connections": {
+    "Signed patch received": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Check allow-list and stage",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Refuse (401)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check allow-list and stage": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge (202)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acknowledge (202)": {
+      "main": [
+        [
+          {
+            "node": "What happens next?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "What happens next?": {
+      "main": [
+        [
+          {
+            "node": "Approval request card",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Applied patch",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Rejected patch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval request card": {
+      "main": [
+        [
+          {
+            "node": "Ask the client admin (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Applied patch": {
+      "main": [
+        [
+          {
+            "node": "Run the six-case test?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rejected patch": {
+      "main": [
+        [
+          {
+            "node": "Build signed result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build signed result": {
+      "main": [
+        [
+          {
+            "node": "Outcome card",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Linked to agency?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval page link": {
+      "main": [
+        [
+          {
+            "node": "Load proposed change",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load proposed change": {
+      "main": [
+        [
+          {
+            "node": "Render approval page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Render approval page": {
+      "main": [
+        [
+          {
+            "node": "Send page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval decision submitted": {
+      "main": [
+        [
+          {
+            "node": "Record client decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record client decision": {
+      "main": [
+        [
+          {
+            "node": "Render approval page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send page": {
+      "main": [
+        [
+          {
+            "node": "Client approved and applied?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Client approved and applied?": {
+      "main": [
+        [
+          {
+            "node": "Applied patch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run the six-case test?": {
+      "main": [
+        [
+          {
+            "node": "Six-case acceptance gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build signed result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Six-case acceptance gate": {
+      "main": [
+        [
+          {
+            "node": "Keep or roll back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep or roll back": {
+      "main": [
+        [
+          {
+            "node": "Build signed result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Outcome card": {
+      "main": [
+        [
+          {
+            "node": "Tell the client admin (05)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Linked to agency?": {
+      "main": [
+        [
+          {
+            "node": "Send result to agency",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send result to agency": {
+      "main": [
+        [
+          {
+            "node": "Mark result sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark result failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "y4HI9edbFc3M6d7g"
+  },
+  "versionId": "7c3b69f1-a674-4de8-bdb9-4e0d24cff250",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp"
+  },
+  "id": "snQPm25xKs7Yrb6y",
+  "description": "Receives HMAC-signed config patches from the agency, verifies and allow-lists them in the DB, asks the client admin to approve, runs the six-case gate after prompt/threshold changes (auto rollback), and reports the outcome signed and data-free.",
+  "tags": []
+}
